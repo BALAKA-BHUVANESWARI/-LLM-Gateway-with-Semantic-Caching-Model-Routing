@@ -3,8 +3,8 @@
     docker compose up -d redis
     python -m eval.build_dataset
     python -m eval.benchmark                              # mock provider: simulated cost/latency, no API spend
-    python -m eval.benchmark --provider real --strong-model llama-3.3-70b-versatile \\
-        --judge-model llama-3.3-70b-versatile             # real run: needs the provider key in .env / environment
+    python -m eval.benchmark --provider real --strong-model openai/gpt-oss-120b \\
+        --judge-model openai/gpt-oss-120b             # real run: needs the provider key in .env / environment
 
 Anything that cannot be measured in the chosen setup is reported as "n/a" with the reason, never filled in.
 """
@@ -331,8 +331,8 @@ async def evaluate(args) -> dict:
     embedder = SentenceTransformerEmbedder("sentence-transformers/all-MiniLM-L6-v2")
     embedder.load()
     cfg = RunConfig(
-        provider=args.provider, strong_model=args.strong_model or ("mock-strong" if args.provider == "mock" else "llama-3.3-70b-versatile"),
-        threshold=args.threshold, redis_url=args.redis_url, embedder=embedder,
+        provider=args.provider, strong_model=args.strong_model or ("mock-strong" if args.provider == "mock" else "openai/gpt-oss-120b"),
+        threshold=args.threshold, redis_url=args.redis_url, embedder=embedder, max_tokens=args.max_tokens,
         mock_latency_ms={"mock-cheap": args.mock_cheap_ms, "mock-strong": args.mock_strong_ms},
     )
     raw_dir = REPORT_DIR / "raw"
@@ -388,6 +388,7 @@ def main() -> None:
     ap.add_argument("--strong-model", default=None)
     ap.add_argument("--judge-model", default=None)
     ap.add_argument("--judge-sample", type=int, default=60)
+    ap.add_argument("--max-tokens", type=int, default=512, help="per-request output cap; use ~2048 for reasoning models (gpt-oss)")
     ap.add_argument("--threshold", type=float, default=0.96)
     ap.add_argument("--workload", default="eval/datasets/workload.jsonl")
     ap.add_argument("--limit", type=int, default=0, help="use only the first N workload items (quick runs)")

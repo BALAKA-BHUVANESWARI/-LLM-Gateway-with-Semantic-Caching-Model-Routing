@@ -154,8 +154,8 @@ python -m eval.build_dataset                 # downloads QQP / GSM8K / MBPP (not
 python -m eval.benchmark                     # mock provider: simulated cost/latency, no API spend  -> eval/reports/report.md
 python -m eval.benchmark --threshold 0.96 --skip-sweep --out-dir eval/reports/threshold_0.96
 # real run (needs GROQ_API_KEY in .env): quality, real latency/cost
-python -m eval.benchmark --provider real --strong-model llama-3.3-70b-versatile --judge-model llama-3.3-70b-versatile
-python -m eval.judge --calibrate --model llama-3.3-70b-versatile     # judge vs human-scored set
+python -m eval.benchmark --provider real --strong-model openai/gpt-oss-120b --judge-model openai/gpt-oss-120b --max-tokens 2048
+python -m eval.judge --calibrate --model openai/gpt-oss-120b     # judge vs human-scored set
 ```
 
 The four modes (baseline / cache only / router only / cache + router) replay the same 367-request workload through the real
