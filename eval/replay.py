@@ -95,8 +95,9 @@ def build_app(mode: str, cfg: RunConfig):
         "CACHE_PREFIX": prefix, "SEMANTIC_THRESHOLD": str(cfg.threshold), "REDIS_URL": cfg.redis_url,
         "LOG_LEVEL": "WARNING", "LIMITS_ENABLED": "false", **cfg.extra_env,
     }
-    if os.environ.get("ROUTING_CONFIG"):   # honour a personal allow-list (e.g. provider-side model restrictions)
-        env.setdefault("ROUTING_CONFIG", os.environ["ROUTING_CONFIG"])
+    for key in ("ROUTING_CONFIG", "PROVIDER_TIMEOUT_S", "RETRY_MAX_ATTEMPTS", "BREAKER_FAILURE_THRESHOLD"):
+        if os.environ.get(key):            # honour your .env: personal model allow-list, timeouts, retries
+            env.setdefault(key, os.environ[key])
     settings = load_settings(env)
     if cfg.provider == "mock":
         settings.mock.latency_ms_by_model = dict(cfg.mock_latency_ms)

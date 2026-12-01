@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from app.config import load_pricing, load_settings
+from app.errors import ProviderError
 from app.providers import build_providers
 from app.schemas.chat import ChatCompletionRequest
 from app.services.cost import calculate_cost
@@ -62,9 +63,24 @@ def build_prompt(question: str, answer: str, reference: str | None = None, basel
     return "\n\n".join(parts)
 
 
+RETRYABLE = {"rate_limit", "timeout", "unavailable", "invalid_response"}
+
+
 class Judge:
-    def __init__(self, provider, model: str, pricing) -> None:
+    def __init__(self, provider, model: str, pricing, sleep=asyncio.sleep) -> None:
         self.provider, self.model, self.info = provider, model, pricing.models[model]
+        self.sleep = sleep
+
+    async def _complete(self, req):
+        """Provider call that waits out rate limits (honouring Retry-After) instead of failing the whole benchmark."""
+        for attempt in range(1, 7):
+            try:
+                return await self.provider.complete(req, self.model)
+            except ProviderError as exc:
+                if exc.kind not in RETRYABLE or attempt == 6:
+                    raise
+                wait = exc.retry_after if exc.retry_after is not None else min(2 ** attempt, 30)
+                await self.sleep(min(wait, 60) + 0.5)
 
     async def score(self, question: str, answer: str, reference: str | None = None, baseline: str | None = None) -> JudgeResult:
         req = ChatCompletionRequest(
@@ -74,7 +90,10 @@ class Judge:
         )
         cost, raw = 0.0, ""
         for _ in range(2):  # one retry if the output is not valid JSON
-            c = await self.provider.complete(req, self.model)
+            try:
+                c = await self._complete(req)
+            except ProviderError as exc:   # an unscored answer is reported as unscored, never as a score
+                return JudgeResult(None, cost, f"provider error: {exc.kind}")
             cost += calculate_cost(self.info, c.prompt_tokens, c.completion_tokens).total_usd
             raw = c.content
             scores = parse_scores(raw)

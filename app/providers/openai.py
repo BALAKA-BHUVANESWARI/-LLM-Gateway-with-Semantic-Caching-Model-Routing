@@ -25,6 +25,8 @@ class OpenAIProvider(HTTPProvider):
         ):
             if value is not None:
                 body[key] = value
+        if self.extra_body and model.startswith("openai/gpt-oss"):   # e.g. reasoning_effort for Groq's gpt-oss models
+            body.update(self.extra_body)
         return body
 
     async def complete(self, request: ChatCompletionRequest, model: str) -> Completion:

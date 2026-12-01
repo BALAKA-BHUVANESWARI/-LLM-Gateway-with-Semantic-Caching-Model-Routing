@@ -74,7 +74,9 @@ class HTTPProvider(LLMProvider):
         timeout_s: float = 30.0,
         name: str | None = None,
         client: httpx.AsyncClient | None = None,
+        extra_body: dict | None = None,
     ) -> None:
+        self.extra_body = extra_body or {}
         if name:
             self.name = name
         self.base_url = base_url.rstrip("/")
