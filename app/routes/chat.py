@@ -20,16 +20,32 @@ def validate_team_id(value: str | None) -> str:
     return value
 
 
+def parse_bypass(value: str | None) -> bool:
+    if value is None:
+        return False
+    v = value.strip().lower()
+    if v in ("1", "true", "yes"):
+        return True
+    if v in ("0", "false", "no", ""):
+        return False
+    raise GatewayError(400, "invalid_cache_bypass", "X-Cache-Bypass must be true or false",
+                       error_type="invalid_request_error")
+
+
 @router.post("/v1/chat/completions", response_model=ChatCompletionResponse)
 async def chat_completions(
     body: ChatCompletionRequest,
     request: Request,
     response: Response,
     x_team_id: str | None = Header(default=None),
+    x_cache_bypass: str | None = Header(default=None),
 ):
     team_id = validate_team_id(x_team_id)
-    result = await request.app.state.gateway.chat(body, team_id)
-    response.headers["X-Cache"] = "MISS"  # caching arrives in Phase 2
+    bypass = parse_bypass(x_cache_bypass)
+    result = await request.app.state.gateway.chat(body, team_id, bypass_cache=bypass)
+    response.headers["X-Cache"] = result.cache
+    if result.cache == "HIT-SEMANTIC" and result.similarity is not None:
+        response.headers["X-Cache-Similarity"] = f"{result.similarity:.4f}"
     response.headers["X-Model-Used"] = result.model
     response.headers["X-Estimated-Cost-USD"] = f"{result.cost.total_usd:.8f}"
     response.headers["X-Cost-Type"] = "simulated" if result.cost.simulated else "estimated"

@@ -48,14 +48,39 @@ curl http://localhost:8000/v1/chat/completions -H "Content-Type: application/jso
   -d '{"model":"mock-cheap","messages":[{"role":"user","content":"What is the capital of France?"}]}'
 ```
 
-Response headers: `X-Cache` (always `MISS` until Phase 2), `X-Model-Used`, `X-Estimated-Cost-USD`,
+Response headers: `X-Cache` (`HIT-EXACT` | `HIT-SEMANTIC` | `MISS`), `X-Cache-Similarity` (semantic hits), `X-Model-Used`, `X-Estimated-Cost-USD`,
 `X-Cost-Type` (`simulated` | `estimated`). Unsupported parameters (e.g. `tools`, `stream=true`)
 return HTTP 400 instead of being ignored. Other endpoints: `/health`, `/health/providers`, `/v1/models`, `/metrics`.
 
 Provider errors map to: 429 (rate limit, with `Retry-After`), 504 (timeout), 502 (unavailable / bad
 upstream response / upstream auth), 400 (provider rejected request), 503 (provider not configured).
 
+## Caching (Phase 2)
+
+Flow: eligibility check -> exact lookup -> semantic lookup -> provider -> store. Backend: **Redis Stack**
+(exact entries are plain keys with TTL; semantic entries are hashes in a RediSearch `FLAT` / `COSINE` vector index,
+384-d MiniLM embeddings). Chosen over FAISS because it is already in the stack, persists, has native TTL, and supports
+metadata pre-filtering; FAISS would only win at millions of vectors.
+
+**When a request is cached:** `temperature` is given and <= `CACHE_MAX_TEMPERATURE` (0.3), no PII/secret patterns, no
+time-sensitive wording (today, latest, weather...), response finished normally (`stop`). Multi-turn conversations use the
+exact cache only. Send `temperature: 0` to make requests cacheable.
+
+**A semantic hit needs ALL of:** same team, model, system prompt and generation parameters (hashed into one TAG
+pre-filter) + single-turn question + cosine similarity >= `SEMANTIC_THRESHOLD` + matching numbers, negation and code
+blocks. Cache keys also include `CACHE_VERSION`. Redis errors fail open (request served uncached, `gateway_cache_errors_total`).
+
+Controls: `X-Cache-Bypass: true` skips lookup *and* store; `DELETE /v1/cache` (with `X-Team-Id`) or `?all=true`
+invalidates; `GET /health/cache`. Settings: `CACHE_ENABLED`, `SEMANTIC_CACHE_ENABLED`, `CACHE_TTL_S`, `SEMANTIC_THRESHOLD`.
+
+**Known limitation:** the default threshold 0.92 is deliberately conservative and *not yet tuned*. With MiniLM, a plain
+paraphrase ("What is a Python list?" vs "Explain Python lists") scored ~0.89 and is rejected at 0.92; "list" vs "tuple"
+scored ~0.64. Phase 4 measures hit-rate vs false-hit-rate across thresholds. Lexical guards do not catch every wrong
+match (e.g. "France" vs "Germany" differ by one word); that is exactly what the threshold sweep must quantify.
+
 ## Tests
+
+Cache tests need Redis Stack: `docker compose up -d redis` (they skip automatically if it is unreachable).
 
 ```powershell
 python -m pytest
@@ -64,5 +89,5 @@ No real API calls are made (httpx `MockTransport` + the mock provider).
 
 ## Phase 1 limitations (by design)
 
-No retries/fallback (Phase 5), caching (Phase 2), routing/`X-Model-Override` (Phase 3), rate limits and budgets (Phase 5),
+No retries/fallback (Phase 5), routing/`X-Model-Override` (Phase 3), rate limits and budgets (Phase 5),
 streaming and tool calls (rejected with 400), or multimodal message content.
