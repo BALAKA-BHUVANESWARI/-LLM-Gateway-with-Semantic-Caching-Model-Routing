@@ -59,7 +59,11 @@ def _to_gateway_error(exc: ProviderError) -> GatewayError:
     if exc.kind == CIRCUIT_OPEN:
         return GatewayError(503, "provider_circuit_open", exc.message, retry_after=exc.retry_after)
     if exc.kind == AUTH:  # our upstream credentials are wrong; don't blame the caller
-        return GatewayError(502, "upstream_auth", "upstream authentication failed")
+        # The status code is safe to show (never the provider's message: some providers echo part of the key).
+        # 401 usually = bad/missing key; 403 can also mean this key's organisation is not allowed to use this model.
+        return GatewayError(502, "upstream_auth",
+                            f"upstream authentication failed (provider returned HTTP {exc.status_code}); "
+                            "check the API key and that its organisation may use this model")
     if exc.kind == BAD_REQUEST:
         return GatewayError(400, "provider_rejected_request", exc.message, error_type="invalid_request_error")
     return GatewayError(502, exc.kind, exc.message)
@@ -227,6 +231,13 @@ class GatewayService:
                     await self.limits.release_budget(ticket)
                 metrics.REQUESTS.labels(info.provider, model, "error").inc()
                 if not self.reliability.is_retryable(exc):
+                    # Retryable failures are logged by Reliability; log the rest too so they are never silent.
+                    # The provider's message is logged only for bad requests (it describes the request, e.g. an
+                    # unknown model) and never for auth errors (some providers echo part of the key).
+                    log.warning("provider_rejected", extra={"fields": {
+                        "team": team_id, "provider": info.provider, "model": model, "error_kind": exc.kind,
+                        "status": exc.status_code,
+                        "detail": exc.message[:200] if exc.kind == "bad_request" else None}})
                     raise _to_gateway_error(exc) from None
                 last_exc, failed_model = exc, failed_model or model
                 if idx + 1 < len(candidates):
