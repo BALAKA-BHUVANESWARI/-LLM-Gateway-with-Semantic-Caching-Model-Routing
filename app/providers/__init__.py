@@ -31,10 +31,14 @@ def build_providers(settings: Settings, env: Mapping[str, str]) -> dict[str, LLM
         if not key:
             log.info("provider disabled (env var not set)", extra={"fields": {"provider": name, "env_var": key_var}})
             continue
+        extra = {}
+        if name == "groq" and env.get("GROQ_REASONING_EFFORT"):   # low | medium | high: fewer hidden reasoning tokens
+            extra["reasoning_effort"] = env["GROQ_REASONING_EFFORT"]
         providers[name] = _CLASSES[name](
             base_url=env.get(url_var) or default_url,
             api_key=key,
             timeout_s=settings.provider_timeout_s,
             name=name,
+            **({"extra_body": extra} if extra else {}),
         )
     return providers

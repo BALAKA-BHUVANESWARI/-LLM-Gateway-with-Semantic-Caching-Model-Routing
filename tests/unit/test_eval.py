@@ -230,3 +230,90 @@ def test_shipped_datasets_are_well_formed():
     assert any("weather" in a["a"].lower() for a in adv) and any("password" in a["a"].lower() for a in adv)
     cal = [json.loads(l) for l in Path("eval/datasets/judge_calibration.jsonl").read_text().splitlines() if l.strip()]
     assert all(set(c["human"]) == set(J.CRITERIA) and all(1 <= v <= 5 for v in c["human"].values()) for c in cal)
+
+
+# ---------------------------------------------------------------- real-run robustness (rate limits, subsets, reuse)
+class FlakyJudgeProvider:
+    def __init__(self, outcomes):
+        self.outcomes, self.calls = list(outcomes), 0
+
+    async def complete(self, request, model):
+        self.calls += 1
+        out = self.outcomes.pop(0)
+        if isinstance(out, Exception):
+            raise out
+        return Completion(out, "stop", 100, 20)
+
+
+def judge_for(provider):
+    from app.config import load_pricing
+    slept = []
+
+    async def fake_sleep(s):
+        slept.append(round(s, 2))
+
+    return J.Judge(provider, "mock-strong", load_pricing("config/pricing.yaml"), sleep=fake_sleep), slept
+
+
+def rate_limited(retry_after=5.8):
+    from app.errors import ProviderError
+    return ProviderError("groq", "Rate limit reached", kind="rate_limit", retryable=True, retry_after=retry_after, status_code=429)
+
+
+def test_judge_waits_out_rate_limits_using_retry_after():
+    j, slept = judge_for(FlakyJudgeProvider([rate_limited(5.8), rate_limited(2.0), GOOD]))
+    res = asyncio.run(j.score("q", "a"))
+    assert res.scores["correctness"] == 5 and slept == [6.3, 2.5]       # Retry-After (+0.5s margin) honoured, then success
+
+
+def test_judge_gives_up_on_a_persistent_error_without_crashing_and_reports_unscored():
+    j, slept = judge_for(FlakyJudgeProvider([rate_limited()] * 10))
+    res = asyncio.run(j.score("q", "a"))
+    assert res.scores is None and "rate_limit" in res.raw and len(slept) == 5   # 6 attempts, then unscored: no exception
+
+
+def test_judge_does_not_retry_non_retryable_errors():
+    from app.errors import ProviderError
+    j, slept = judge_for(FlakyJudgeProvider([ProviderError("groq", "bad key", kind="auth", status_code=403)]))
+    assert asyncio.run(j.score("q", "a")).scores is None and slept == [] and j.provider.calls == 1
+
+
+def test_subset_keeps_structure_and_is_deterministic():
+    from eval.benchmark import subset_items
+    items = build_workload(*synthetic(), seed=2)
+    sub = subset_items(items, 30, seed=5)
+    assert sub == subset_items(items, 30, seed=5) and sub != subset_items(items, 30, seed=6)
+    assert sum(i["phase"] == "first" for i in sub) == 30
+    firsts = {i["group"] for i in sub if i["phase"] == "first"}
+    followers = [i for i in sub if i["phase"] == "follow"]
+    assert followers and all(i["expect"] == "equivalent" and i["group"] in firsts for i in followers)   # no orphan followers
+    assert [i["phase"] for i in sub] == sorted((i["phase"] for i in sub), key=lambda p: p != "first")   # firsts still come first
+
+
+def test_saved_raw_results_reload_identically(tmp_path):
+    from dataclasses import asdict
+    from eval.benchmark import load_raw
+    recs = [rec(item_id="a"), rec(item_id="b", cache="HIT-EXACT", cost_usd=0.0)]
+    (tmp_path / "cache_only_cold.jsonl").write_text("\n".join(json.dumps(asdict(r)) for r in recs))
+    assert load_raw(tmp_path, "cache_only", ("cold",)) == {"cold": recs}
+    assert load_raw(tmp_path, "cache_only", ("cold", "warm")) is None      # a missing pass means: re-run, never half-reuse
+
+
+def test_reasoning_effort_is_sent_only_to_gpt_oss_models():
+    from app.schemas.chat import ChatCompletionRequest
+    from app.config import load_settings
+    from app.providers import build_providers
+    env = {"GROQ_API_KEY": "k", "GROQ_REASONING_EFFORT": "low"}
+    groq = build_providers(load_settings(env), env)["groq"]
+    req = ChatCompletionRequest(messages=[{"role": "user", "content": "hi"}])
+    assert groq._build_body(req, "openai/gpt-oss-120b")["reasoning_effort"] == "low"
+    assert "reasoning_effort" not in groq._build_body(req, "some-other-model")
+    plain = build_providers(load_settings({"GROQ_API_KEY": "k"}), {"GROQ_API_KEY": "k"})["groq"]
+    assert "reasoning_effort" not in plain._build_body(req, "openai/gpt-oss-120b")     # off unless you ask for it
+
+
+def test_replay_passes_provider_timeout_from_the_environment(monkeypatch):
+    from eval.replay import RunConfig, build_app
+    monkeypatch.setenv("PROVIDER_TIMEOUT_S", "77")
+    app, _, _ = build_app("baseline", RunConfig())
+    assert app.state.gateway.settings.provider_timeout_s == 77.0

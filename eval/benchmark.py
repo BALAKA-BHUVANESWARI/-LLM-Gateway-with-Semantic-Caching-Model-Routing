@@ -77,6 +77,24 @@ def summarize(records: list[Record]) -> dict:
     }
 
 
+def subset_items(items: list[dict], n_firsts: int, seed: int) -> list[dict]:
+    """A smaller workload that keeps its structure: n random first-appearance requests plus the repeat/paraphrase followers
+    whose answer should come from one of them. 'Must miss' followers are dropped (their trap partner may not be in the subset);
+    false-hit behaviour is measured offline without an LLM (see the threshold sweep and the mock run)."""
+    rng = np.random.default_rng(seed)
+    firsts = [i for i in items if i["phase"] == "first"]
+    keep = {firsts[j]["id"] for j in rng.choice(len(firsts), size=min(n_firsts, len(firsts)), replace=False)}
+    kept_groups = {i["group"] for i in firsts if i["id"] in keep}
+    return [i for i in items if i["id"] in keep or (i["phase"] == "follow" and i["expect"] == "equivalent" and i["group"] in kept_groups)]
+
+
+def load_raw(raw_dir: Path, mode: str, phases: tuple[str, ...]) -> dict[str, list[Record]] | None:
+    files = {p: raw_dir / f"{mode}_{p}.jsonl" for p in phases}
+    if not all(f.exists() for f in files.values()):
+        return None
+    return {p: [Record(**json.loads(l)) for l in f.read_text(encoding="utf-8").splitlines() if l.strip()] for p, f in files.items()}
+
+
 def savings_pct(baseline_cost: float, cost: float) -> float | None:
     return None if baseline_cost <= 0 else 100 * (baseline_cost - cost) / baseline_cost
 
@@ -141,7 +159,7 @@ async def quality(mode_records: dict[str, list[Record]], items: list[dict], judg
     for mode, recs in mode_records.items():
         gsm = [r for r in recs if r.status == 200 and by_id[r.item_id]["reference"]]
         gsm_ok = sum(gsm_correct(r.answer, by_id[r.item_id]["reference"]) for r in gsm)
-        entry = {"gsm8k_exact_match": {"correct": gsm_ok, "n": len(gsm)}, "judge_mean": None, "judged": 0}
+        entry = {"gsm8k_exact_match": {"correct": gsm_ok, "n": len(gsm)}, "judge_mean": None, "judged": 0, "unscored": 0}
         if judge:
             scores = []
             for r in recs:
@@ -153,6 +171,8 @@ async def quality(mode_records: dict[str, list[Record]], items: list[dict], judg
                 judge_cost += res.cost_usd
                 if res.scores:
                     scores.append(sum(res.scores.values()) / len(res.scores))
+                else:
+                    entry["unscored"] += 1
             entry["judge_mean"] = float(np.mean(scores)) if scores else None
             entry["judged"] = len(scores)
         out[mode] = entry
@@ -190,7 +210,7 @@ def render_report(s: dict) -> str:
     def qual_cell(m):
         if not q or q[m]["judge_mean"] is None:
             return NA + " (no real provider / judge)"
-        return f"{q[m]['judge_mean']:.2f} (n={q[m]['judged']})"
+        return f"{q[m]['judge_mean']:.2f} (n={q[m]['judged']}, unscored={q[m]['unscored']})"
 
     def gsm_cell(m):
         if not q or q[m]["gsm8k_exact_match"]["n"] == 0 or s["simulated"]:
@@ -325,6 +345,8 @@ async def evaluate(args) -> dict:
     items = [json.loads(line) for line in Path(args.workload).read_text(encoding="utf-8").splitlines() if line.strip()]
     if args.limit:
         items = items[: args.limit]
+    if args.subset:
+        items = subset_items(items, args.subset, args.seed)
     manifest = json.loads(Path("eval/datasets/manifest.json").read_text(encoding="utf-8"))
     pricing = load_pricing("config/pricing.yaml")
 
@@ -339,6 +361,11 @@ async def evaluate(args) -> dict:
     raw_dir.mkdir(parents=True, exist_ok=True)
     all_records: dict[str, dict[str, list[Record]]] = {}
     for mode in MODES:
+        reused = load_raw(raw_dir, mode, ("cold", "warm") if MODES[mode][1] else ("cold",)) if args.reuse_raw else None
+        if reused is not None:
+            print(f"reusing saved results for {mode}", flush=True)
+            all_records[mode] = reused
+            continue
         print(f"running {mode} ...", flush=True)
         all_records[mode] = await run_mode(mode, items, cfg)
         for phase, recs in all_records[mode].items():
@@ -395,6 +422,8 @@ def main() -> None:
     ap.add_argument("--seed", type=int, default=7)
     ap.add_argument("--sweep-pairs", type=int, default=1000, help="pairs per class (duplicate / non-duplicate)")
     ap.add_argument("--skip-sweep", action="store_true")
+    ap.add_argument("--subset", type=int, default=0, help="use N random first-appearance requests + their repeat/paraphrase followers")
+    ap.add_argument("--reuse-raw", action="store_true", help="reuse saved raw results in --out-dir instead of re-running modes (same workload/flags!)")
     ap.add_argument("--mock-cheap-ms", type=float, default=50.0)
     ap.add_argument("--mock-strong-ms", type=float, default=150.0)
     ap.add_argument("--redis-url", default="redis://127.0.0.1:6379")
