@@ -1,0 +1,212 @@
+query,label,source,reviewed
+What is the capital of Japan?,easy,author-draft,false
+Who wrote Romeo and Juliet?,easy,author-draft,false
+What does HTTP stand for?,easy,author-draft,false
+"Define the word ""ephemeral"".",easy,author-draft,false
+How many days are in a leap year?,easy,author-draft,false
+What is 15 plus 27?,easy,author-draft,false
+"Translate ""good morning"" to Spanish.",easy,author-draft,false
+What is the boiling point of water in Celsius?,easy,author-draft,false
+"Give me a synonym for ""happy"".",easy,author-draft,false
+Is a tomato a fruit or a vegetable?,easy,author-draft,false
+What color do you get by mixing blue and yellow?,easy,author-draft,false
+Who painted the Mona Lisa?,easy,author-draft,false
+What is the largest planet in the solar system?,easy,author-draft,false
+Convert 5 kilometers to miles.,easy,author-draft,false
+What year did World War II end?,easy,author-draft,false
+What is the chemical symbol for gold?,easy,author-draft,false
+"Spell the word ""necessary"".",easy,author-draft,false
+Say hello in French.,easy,author-draft,false
+"What is the plural of ""mouse""?",easy,author-draft,false
+How many continents are there?,easy,author-draft,false
+What does CPU stand for?,easy,author-draft,false
+Name three primary colors.,easy,author-draft,false
+What is the square root of 81?,easy,author-draft,false
+What language is spoken in Brazil?,easy,author-draft,false
+"What is the opposite of ""ancient""?",easy,author-draft,false
+"Capitalize the first letter of each word: ""the quick brown fox"".",easy,author-draft,false
+What is the file extension for a Python script?,easy,author-draft,false
+What does the len() function do in Python?,easy,author-draft,false
+How do I print text in Python?,easy,author-draft,false
+What is a variable in programming?,easy,author-draft,false
+What does JSON stand for?,easy,author-draft,false
+What is the Git command to check the repository status?,easy,author-draft,false
+"Which HTTP status code means ""Not Found""?",easy,author-draft,false
+What does SQL stand for?,easy,author-draft,false
+"Hi, how are you?",easy,author-draft,false
+Thanks for your help!,easy,author-draft,false
+Can you give me a one-line definition of photosynthesis?,easy,author-draft,false
+How many minutes are in two hours?,easy,author-draft,false
+What is the freezing point of water in Fahrenheit?,easy,author-draft,false
+Who discovered penicillin?,easy,author-draft,false
+What is the tallest mountain in the world?,easy,author-draft,false
+Which planet is known as the Red Planet?,easy,author-draft,false
+What is the currency of the United Kingdom?,easy,author-draft,false
+"Fix the typo: ""I recieved the package yesterday.""",easy,author-draft,false
+"Make this sentence lowercase: ""HELLO WORLD"".",easy,author-draft,false
+What is an adjective?,easy,author-draft,false
+Name the days of the week.,easy,author-draft,false
+"What is the abbreviation for ""for example""?",easy,author-draft,false
+"How do you say ""thank you"" in Japanese?",easy,author-draft,false
+"What is the speed of light, roughly?",easy,author-draft,false
+Is 17 a prime number?,easy,author-draft,false
+What is 12 times 12?,easy,author-draft,false
+What is the main ingredient in guacamole?,easy,author-draft,false
+What is the capital of Australia?,easy,author-draft,false
+Who was the first president of the United States?,easy,author-draft,false
+What is the symbol for the euro?,easy,author-draft,false
+What does RAM stand for?,easy,author-draft,false
+What is the shortcut to copy text on Windows?,easy,author-draft,false
+"What does the ""ls"" command do in Linux?",easy,author-draft,false
+What is a noun?,easy,author-draft,false
+Tell me a short joke.,easy,author-draft,false
+"What is the past tense of ""run""?",easy,author-draft,false
+List the months of the year.,easy,author-draft,false
+What is the longest river in Africa?,easy,author-draft,false
+What is Celsius?,easy,author-draft,false
+"What is the meaning of ""carpe diem""?",easy,author-draft,false
+How many legs does a spider have?,easy,author-draft,false
+What is an API?,easy,author-draft,false
+What is the HTML tag for a hyperlink?,easy,author-draft,false
+"What does the CSS property ""color"" do?",easy,author-draft,false
+What is 20 percent of 50?,easy,author-draft,false
+What is the largest ocean?,easy,author-draft,false
+What time zone is London in?,easy,author-draft,false
+"Rewrite ""big"" with a more formal word.",easy,author-draft,false
+How do I create a list in Python?,easy,author-draft,false
+What is a boolean?,easy,author-draft,false
+What is the default port for HTTP?,easy,author-draft,false
+Name a famous physicist.,easy,author-draft,false
+What is the first letter of the Greek alphabet?,easy,author-draft,false
+How many sides does a hexagon have?,easy,author-draft,false
+"What is the opposite of ""increase""?",easy,author-draft,false
+Is the Earth round?,easy,author-draft,false
+What is an integer?,easy,author-draft,false
+What is the capital of Canada?,easy,author-draft,false
+What is a haiku?,easy,author-draft,false
+Give me a greeting for an email.,easy,author-draft,false
+"What does ""ASAP"" mean?",easy,author-draft,false
+What is the molecular formula of water?,easy,author-draft,false
+"What rhymes with ""cat""?",easy,author-draft,false
+"What is the French word for ""cheese""?",easy,author-draft,false
+How many ounces are in a pound?,easy,author-draft,false
+What is the sum of 100 and 250?,easy,author-draft,false
+What is a URL?,easy,author-draft,false
+What is the abbreviation for Doctor?,easy,author-draft,false
+"Who is the author of ""1984""?",easy,author-draft,false
+What does the print function do?,easy,author-draft,false
+What is the unit of electrical resistance?,easy,author-draft,false
+What is a prime number?,easy,author-draft,false
+Which gas do plants absorb from the air?,easy,author-draft,false
+What is a for loop?,easy,author-draft,false
+"What does ""git commit"" do?",easy,author-draft,false
+Name the four seasons.,easy,author-draft,false
+"Please rewrite this sentence so it sounds more polite: ""Give me the report now.""",easy,author-draft,false
+"Could you please tell me, if it is not too much trouble, what the capital city of Italy is? I need it for my homework.",easy,author-draft,false
+I have a small question about Python: how do I add an item to the end of a list?,easy,author-draft,false
+Can you write a one-line Python expression that returns the length of a string s?,easy,author-draft,false
+Write a function in Python that adds two numbers.,easy,author-draft,false
+"Summarize this in one sentence: ""The meeting is moved to Friday at 3pm in room 4.""",easy,author-draft,false
+"Explain in detail how the Raft consensus algorithm handles leader election and log replication, including failure scenarios.",hard,author-draft,false
+Write a Python function that merges overlapping intervals and explain its time complexity.,hard,author-draft,false
+Prove that the square root of 2 is irrational.,hard,author-draft,false
+Compare the trade-offs between microservices and a modular monolith for a team of ten engineers.,hard,author-draft,false
+Design a rate limiter for a distributed API gateway that supports burst traffic and per-user quotas.,hard,author-draft,false
+Debug this code: def f(x): return x[0] + f(x[1:]) - it raises an error on empty lists. Explain and fix it.,hard,author-draft,false
+Analyze the causes of the 2008 financial crisis and discuss which policy responses were most effective.,hard,author-draft,false
+Derive the gradient of the cross-entropy loss with respect to the logits for softmax outputs.,hard,author-draft,false
+Write a SQL query that finds the second highest salary per department and explain how it handles ties.,hard,author-draft,false
+Explain step by step how backpropagation works in a neural network with two hidden layers.,hard,author-draft,false
+Refactor a 500-line Django view into smaller testable components; describe your approach and the resulting structure.,hard,author-draft,false
+Describe how you would migrate a large PostgreSQL database to a new schema with zero downtime.,hard,author-draft,false
+Evaluate the strengths and weaknesses of using LLM-as-a-judge for model evaluation and propose mitigations.,hard,author-draft,false
+Implement an LRU cache in Python with O(1) get and put and write unit tests for it.,hard,author-draft,false
+"Why does gradient descent sometimes fail to converge, and how do momentum and adaptive learning rates address that?",hard,author-draft,false
+Write a regular expression that validates IPv4 addresses and explain each part.,hard,author-draft,false
+"Discuss the ethical implications of deploying facial recognition in public spaces, weighing security and privacy.",hard,author-draft,false
+Explain the CAP theorem and how Cassandra and Spanner make different trade-offs.,hard,author-draft,false
+"Create a study plan for learning linear algebra in eight weeks, with weekly goals and checkpoints.",hard,author-draft,false
+"Given a binary tree, write an algorithm to find the lowest common ancestor and justify its correctness.",hard,author-draft,false
+"Explain how TLS 1.3 establishes a secure session, including the handshake and key derivation.",hard,author-draft,false
+Plan a database schema for a multi-tenant SaaS application and justify the tenancy model you choose.,hard,author-draft,false
+"Solve: a train leaves at 3pm at 60 mph, another at 4pm at 80 mph in the same direction; when does the second catch up? Show your work.",hard,author-draft,false
+"Write a detailed critique of this argument: ""All birds fly, penguins are birds, therefore penguins fly.""",hard,author-draft,false
+"Optimize this nested loop that computes pairwise distances for 100,000 points, and explain the complexity improvement.",hard,author-draft,false
+Explain the differences between optimistic and pessimistic concurrency control with examples of when each is appropriate.,hard,author-draft,false
+Write a Dockerfile and docker-compose file for a FastAPI app with Redis and explain each decision.,hard,author-draft,false
+How would you design an A/B testing platform that avoids peeking problems and handles sequential testing?,hard,author-draft,false
+"Summarize and compare the main approaches to retrieval-augmented generation, including chunking strategies and reranking.",hard,author-draft,false
+Explain how a transformer's attention mechanism scales with sequence length and describe techniques to reduce that cost.,hard,author-draft,false
+Derive the closed-form solution for linear regression using the normal equations.,hard,author-draft,false
+"Write a bash script that monitors a log file, extracts error lines, and sends a summary every hour, handling log rotation.",hard,author-draft,false
+"Analyze the time and space complexity of quicksort in the worst, average, and best cases, and explain how pivot selection affects them.",hard,author-draft,false
+"Propose an architecture for a real-time fraud detection system processing 50,000 events per second.",hard,author-draft,false
+What are the trade-offs between eventual and strong consistency in a shopping cart service? Give concrete failure examples.,hard,author-draft,false
+"Help me reason through whether to rent or buy a home given interest rates, expected stay of 6 years, and opportunity cost.",hard,author-draft,false
+Write a Python asyncio program that fetches 100 URLs concurrently with a limit of 10 and retries failures with exponential backoff.,hard,author-draft,false
+Explain why the halting problem is undecidable with a proof sketch.,hard,author-draft,false
+Compare B-trees and LSM-trees for write-heavy workloads and explain read amplification.,hard,author-draft,false
+Review this function for race conditions and suggest a thread-safe redesign: it increments a shared counter inside a loop from multiple threads.,hard,author-draft,false
+"Explain how garbage collection works in the JVM, comparing G1 and ZGC for low-latency services.",hard,author-draft,false
+Write a recursive descent parser for arithmetic expressions with operator precedence and parentheses.,hard,author-draft,false
+"Walk me through designing a recommendation system for a streaming service, including cold-start handling and evaluation metrics.",hard,author-draft,false
+Explain the bias-variance trade-off and show how regularization affects each term mathematically.,hard,author-draft,false
+"Draft a migration plan from REST to GraphQL for a legacy mobile backend, including risks and rollback strategy.",hard,author-draft,false
+Explain how consistent hashing works and why virtual nodes improve load balance.,hard,author-draft,false
+Write a function to detect cycles in a directed graph and explain why your approach works for disconnected graphs.,hard,author-draft,false
+"Describe the differences between process, thread, and coroutine scheduling and when each is preferable.",hard,author-draft,false
+"Explain step by step how to compute the eigenvalues of a 3x3 matrix, then apply it to a concrete example.",hard,author-draft,false
+Design the data model and API for a collaborative document editor that supports offline edits and conflict resolution.,hard,author-draft,false
+Analyze why this SQL query is slow and recommend indexes: SELECT * FROM orders o JOIN users u ON o.user_id = u.id WHERE o.created_at > '2024-01-01' ORDER BY o.total DESC.,hard,author-draft,false
+"Discuss how you would evaluate whether a semantic cache returns incorrect answers, and what metrics you would track.",hard,author-draft,false
+"Explain how Kubernetes schedules pods onto nodes, including taints, tolerations, and affinity rules.",hard,author-draft,false
+"Write a unit test suite for a payment service that must handle idempotency, partial failures, and currency rounding.",hard,author-draft,false
+"Critically assess the claim that remote work always increases productivity, citing mechanisms and counterexamples.",hard,author-draft,false
+Explain the math behind principal component analysis and how to choose the number of components.,hard,author-draft,false
+Outline a threat model for an OAuth 2.0 login flow and recommend mitigations for each threat.,hard,author-draft,false
+Implement a thread-safe token bucket rate limiter in Go and discuss its correctness under contention.,hard,author-draft,false
+Explain how Paxos differs from Raft and why Raft is considered easier to understand.,hard,author-draft,false
+"How should I structure a 12-month plan to transition from software engineer to ML engineer, considering skills gaps and projects?",hard,author-draft,false
+Prove by induction that the sum of the first n odd numbers equals n squared.,hard,author-draft,false
+Explain how HTTP/2 multiplexing differs from HTTP/1.1 pipelining and what head-of-line blocking problems remain.,hard,author-draft,false
+"Write a function that serializes and deserializes a binary tree, then analyze edge cases.",hard,author-draft,false
+"Explain, with examples, how Python's GIL affects CPU-bound and I/O-bound programs and what alternatives exist.",hard,author-draft,false
+Design a caching strategy for a read-heavy product catalog with frequent price updates and explain invalidation.,hard,author-draft,false
+Analyze the pros and cons of fine-tuning versus prompt engineering versus RAG for a domain-specific customer support bot.,hard,author-draft,false
+Compute the expected number of coin flips to see two heads in a row and explain your reasoning.,hard,author-draft,false
+Explain how a log-structured merge tree compaction works and how it affects write amplification.,hard,author-draft,false
+Write a detailed postmortem template and fill it in for an outage caused by an expired TLS certificate.,hard,author-draft,false
+"Explain how to detect and mitigate data drift in a production ML model, including monitoring metrics and retraining triggers.",hard,author-draft,false
+Design an event-driven order processing pipeline with exactly-once semantics and explain how you achieve it.,hard,author-draft,false
+"Compare gradient boosting and random forests in terms of bias, variance, and training dynamics.",hard,author-draft,false
+Explain how to implement OAuth refresh token rotation securely and handle token reuse detection.,hard,author-draft,false
+"Develop a negotiation strategy for a salary discussion, including anchoring, counteroffers, and fallback options.",hard,author-draft,false
+Explain the difference between L1 and L2 regularization geometrically and why L1 yields sparse solutions.,hard,author-draft,false
+Write a program that solves the N-Queens problem using backtracking and explain pruning optimizations.,hard,author-draft,false
+"Explain how database transaction isolation levels prevent dirty reads, non-repeatable reads, and phantom reads.",hard,author-draft,false
+Compare Kafka and RabbitMQ for an event streaming workload and recommend one with justification.,hard,author-draft,false
+Analyze the Big-O complexity of this recursive Fibonacci function and then rewrite it with memoization and with bottom-up dynamic programming.,hard,author-draft,false
+Explain how you would build a vector search index supporting filtered queries and discuss the recall versus latency trade-off.,hard,author-draft,false
+Provide a step-by-step plan to debug intermittent 502 errors in a service behind a load balancer.,hard,author-draft,false
+Explain why batch normalization helps training and what problems arise with small batch sizes.,hard,author-draft,false
+"Write a detailed explanation of how zero-knowledge proofs work, using the graph isomorphism example.",hard,author-draft,false
+"Design a feature flag system with gradual rollouts, targeting rules, and safe kill switches.",hard,author-draft,false
+Explain how to reason about the CAP theorem during a network partition for a banking ledger.,hard,author-draft,false
+"Create a comprehensive test strategy for an LLM-powered application, covering regression, safety, and cost.",hard,author-draft,false
+Explain the memory layout of a Python list of integers versus a NumPy array and the performance consequences.,hard,author-draft,false
+"Given a stream of numbers, describe an algorithm to maintain the running median and analyze its complexity.",hard,author-draft,false
+Write a technical design document outline for migrating a monolith's authentication to a centralized identity provider.,hard,author-draft,false
+Explain how the Adam optimizer works and why it can generalize worse than SGD in some settings.,hard,author-draft,false
+"Discuss how you would price a SaaS product with usage-based and seat-based components, including trade-offs.",hard,author-draft,false
+Explain how copy-on-write works in file systems and how it enables snapshots.,hard,author-draft,false
+Walk through how a CPU pipeline handles branch misprediction and what techniques reduce its cost.,hard,author-draft,false
+"Write a script that parses a large CSV in a streaming fashion, deduplicates rows, and reports memory usage, then explain the design.",hard,author-draft,false
+"Analyze the tradeoffs of server-side rendering, static generation, and client-side rendering for an e-commerce site.",hard,author-draft,false
+Explain how to calibrate a classifier's predicted probabilities and why calibration matters for decision thresholds.,hard,author-draft,false
+Prove that there are infinitely many primes.,hard,author-draft,false
+Why does P versus NP matter?,hard,author-draft,false
+Explain monads.,hard,author-draft,false
+Design a URL shortener.,hard,author-draft,false
+Implement quicksort.,hard,author-draft,false
+Explain the Y combinator.,hard,author-draft,false
+Derive the quadratic formula.,hard,author-draft,false

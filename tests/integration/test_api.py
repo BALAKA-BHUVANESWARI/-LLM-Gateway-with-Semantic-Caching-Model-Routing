@@ -17,8 +17,8 @@ def test_chat_success_shape_and_headers(make_client):
     assert float(r.headers["x-estimated-cost-usd"]) > 0 and r.headers["x-cost-type"] == "simulated"
 
 
-def test_default_model_used_when_omitted(make_client):
-    r = make_client(DEFAULT_MODEL="mock-strong").post(URL, json={"messages": BODY["messages"]})
+def test_default_model_used_when_omitted_and_routing_disabled(make_client):
+    r = make_client(ROUTING_ENABLED="false", DEFAULT_MODEL="mock-strong").post(URL, json={"messages": BODY["messages"]})
     assert r.json()["model"] == "mock-strong"
 
 

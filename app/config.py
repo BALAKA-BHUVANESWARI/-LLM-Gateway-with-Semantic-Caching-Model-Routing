@@ -41,6 +41,20 @@ class CacheSettings(BaseModel):
     embedding_model: str = "sentence-transformers/all-MiniLM-L6-v2"
 
 
+class TeamPolicy(BaseModel):
+    allowed_models: list[str] | None = None
+    objective: Literal["cost", "latency"] | None = None
+    forced_tier: Literal["cheap", "strong"] | None = None
+
+
+class RoutingConfig(BaseModel):
+    classifier: Literal["rules", "ml"] = "rules"
+    ml_model_path: Path = Path("router/artifacts/router.joblib")
+    ml_min_confidence: float = Field(default=0.0, ge=0, le=1)
+    default: TeamPolicy = TeamPolicy(objective="cost")
+    teams: dict[str, TeamPolicy] = Field(default_factory=dict)
+
+
 class Settings(BaseModel):
     default_model: str = "mock-strong"
     pricing_file: Path = Path("config/pricing.yaml")
@@ -48,6 +62,8 @@ class Settings(BaseModel):
     log_level: str = "INFO"
     mock: MockSettings = MockSettings()
     cache: CacheSettings = CacheSettings()
+    routing_enabled: bool = True
+    routing_config: Path = Path("config/routing.yaml")
 
 
 def load_settings(env: Mapping[str, str] | None = None) -> Settings:
@@ -64,6 +80,8 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         error_rate=float(env.get("MOCK_ERROR_RATE", 0)),
         seed=int(env["MOCK_SEED"]) if env.get("MOCK_SEED") else None,
     )
+    s.routing_enabled = env.get("ROUTING_ENABLED", "true").lower() in ("1", "true", "yes")
+    s.routing_config = Path(env.get("ROUTING_CONFIG", s.routing_config))
     c = s.cache
     c.enabled = env.get("CACHE_ENABLED", "true").lower() in ("1", "true", "yes")
     c.semantic_enabled = env.get("SEMANTIC_CACHE_ENABLED", "true").lower() in ("1", "true", "yes")
@@ -79,6 +97,7 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
 
 class ModelInfo(BaseModel):
     provider: str
+    tier: Literal["cheap", "strong"] = "strong"
     input_per_1m: float
     output_per_1m: float
     simulated: bool = False
@@ -109,3 +128,12 @@ def setup_logging(level: str = "INFO") -> None:
     root.handlers = [handler]
     root.setLevel(level)
     root.propagate = False
+
+
+def load_routing(path: Path, env: Mapping[str, str] | None = None) -> RoutingConfig:
+    env = os.environ if env is None else env
+    p = Path(path)
+    cfg = RoutingConfig.model_validate(yaml.safe_load(p.read_text(encoding="utf-8")) or {}) if p.exists() else RoutingConfig()
+    if env.get("ROUTING_CLASSIFIER"):
+        cfg.classifier = env["ROUTING_CLASSIFIER"]  # type: ignore[assignment]
+    return cfg

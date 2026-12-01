@@ -1,0 +1,139 @@
+{
+  "dataset": {
+    "rows": 211,
+    "easy": 108,
+    "hard": 103,
+    "reviewed": 0,
+    "train": 168,
+    "test": 43,
+    "seed": 42,
+    "best_C": 100
+  },
+  "test_split": {
+    "ml": {
+      "accuracy": 0.9535,
+      "precision_hard": 0.9524,
+      "recall_hard": 0.9524,
+      "f1_hard": 0.9524,
+      "confusion_matrix": [
+        [
+          21,
+          1
+        ],
+        [
+          1,
+          20
+        ]
+      ],
+      "n": 43
+    },
+    "rules": {
+      "accuracy": 0.8372,
+      "precision_hard": 1.0,
+      "recall_hard": 0.6667,
+      "f1_hard": 0.8,
+      "confusion_matrix": [
+        [
+          22,
+          0
+        ],
+        [
+          7,
+          14
+        ]
+      ],
+      "n": 43
+    }
+  },
+  "cross_validation_all_rows": {
+    "ml": {
+      "accuracy": 0.9479,
+      "precision_hard": 0.9423,
+      "recall_hard": 0.9515,
+      "f1_hard": 0.9469,
+      "confusion_matrix": [
+        [
+          102,
+          6
+        ],
+        [
+          5,
+          98
+        ]
+      ],
+      "n": 211
+    },
+    "rules": {
+      "accuracy": 0.8294,
+      "precision_hard": 0.9855,
+      "recall_hard": 0.6602,
+      "f1_hard": 0.7907,
+      "confusion_matrix": [
+        [
+          107,
+          1
+        ],
+        [
+          35,
+          68
+        ]
+      ],
+      "n": 211
+    }
+  },
+  "classifier_overhead_us_per_query": {
+    "ml": 341.3,
+    "rules": 23.8
+  },
+  "test_errors": {
+    "ml": [
+      {
+        "query": "Who wrote Romeo and Juliet?",
+        "true": "easy",
+        "predicted": "hard"
+      },
+      {
+        "query": "Solve: a train leaves at 3pm at 60 mph, another at 4pm at 80 mph in the same direction; when does the second catch up? Show your work.",
+        "true": "hard",
+        "predicted": "easy"
+      }
+    ],
+    "rules": [
+      {
+        "query": "Explain how HTTP/2 multiplexing differs from HTTP/1.1 pipelining and what head-of-line blocking problems remain.",
+        "true": "hard",
+        "predicted": "easy"
+      },
+      {
+        "query": "Explain how garbage collection works in the JVM, comparing G1 and ZGC for low-latency services.",
+        "true": "hard",
+        "predicted": "easy"
+      },
+      {
+        "query": "Describe the differences between process, thread, and coroutine scheduling and when each is preferable.",
+        "true": "hard",
+        "predicted": "easy"
+      },
+      {
+        "query": "Describe how you would migrate a large PostgreSQL database to a new schema with zero downtime.",
+        "true": "hard",
+        "predicted": "easy"
+      },
+      {
+        "query": "Explain how to implement OAuth refresh token rotation securely and handle token reuse detection.",
+        "true": "hard",
+        "predicted": "easy"
+      },
+      {
+        "query": "Solve: a train leaves at 3pm at 60 mph, another at 4pm at 80 mph in the same direction; when does the second catch up? Show your work.",
+        "true": "hard",
+        "predicted": "easy"
+      },
+      {
+        "query": "Derive the quadratic formula.",
+        "true": "hard",
+        "predicted": "easy"
+      }
+    ]
+  }
+}

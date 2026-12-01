@@ -9,6 +9,7 @@ ENV HF_HOME=/opt/hf
 RUN python -c "from sentence_transformers import SentenceTransformer; SentenceTransformer('sentence-transformers/all-MiniLM-L6-v2')"
 COPY app ./app
 COPY config ./config
+COPY router ./router
 EXPOSE 8000
 HEALTHCHECK --interval=15s --timeout=3s --retries=3 \
   CMD python -c "import urllib.request;urllib.request.urlopen('http://localhost:8000/health')"

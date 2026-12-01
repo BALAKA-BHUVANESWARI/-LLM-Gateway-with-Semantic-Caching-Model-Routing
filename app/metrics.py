@@ -36,3 +36,12 @@ SEMANTIC_REJECTED = Counter(
     "gateway_semantic_rejected_total", "Nearest neighbours rejected", ["reason"]
 )  # below_threshold | guard_mismatch | expired
 CACHE_ERRORS = Counter("gateway_cache_errors_total", "Cache backend errors (fail-open)", ["op"])
+
+# ---- routing (Phase 3) ----
+ROUTING_DECISIONS = Counter(
+    "gateway_routing_decisions_total", "Routing decisions", ["source", "classifier", "complexity", "tier"]
+)
+CLASSIFIER_LATENCY = Histogram(
+    "gateway_classifier_latency_seconds", "Query classification overhead", ["classifier"],
+    buckets=(0.00005, 0.0001, 0.00025, 0.0005, 0.001, 0.005, 0.01, 0.05),
+)

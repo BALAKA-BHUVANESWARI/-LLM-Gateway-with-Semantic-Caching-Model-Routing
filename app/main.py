@@ -17,7 +17,8 @@ import redis.asyncio as aioredis
 
 from .cache.embeddings import SentenceTransformerEmbedder
 from .cache.store import CacheService
-from .config import Pricing, Settings, load_pricing, load_settings, setup_logging
+from .config import Pricing, Settings, load_pricing, load_routing, load_settings, setup_logging
+from .routing.router import ModelRouter
 from .errors import GatewayError
 from .providers import LLMProvider, build_providers
 from .routes import chat, system
@@ -69,7 +70,21 @@ def create_app(
             await cache.aclose()
 
     app = FastAPI(title="Intelligent LLM Gateway", version="0.1.0", lifespan=lifespan)
-    app.state.gateway = GatewayService(settings, pricing, providers, cache)
+    router = None
+    if settings.routing_enabled:
+        routing_cfg = load_routing(settings.routing_config, env)
+        ml = None
+        if routing_cfg.classifier == "ml":
+            try:
+                from router.predict import MLClassifier
+                ml = MLClassifier(routing_cfg.ml_model_path)
+            except Exception as exc:  # explicit, loud fallback: never silently pretend ML is active
+                logging.getLogger("gateway.routing").error(
+                    "ml_classifier_unavailable_using_rules",
+                    extra={"fields": {"error": f"{type(exc).__name__}: {exc}"[:200]}})
+                routing_cfg.classifier = "rules"
+        router = ModelRouter(routing_cfg, pricing, set(providers), ml)
+    app.state.gateway = GatewayService(settings, pricing, providers, cache, router)
     app.include_router(chat.router)
     app.include_router(system.router)
 
