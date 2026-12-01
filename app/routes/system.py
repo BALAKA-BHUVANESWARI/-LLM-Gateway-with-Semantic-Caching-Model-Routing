@@ -19,7 +19,12 @@ async def health():
 async def provider_health(request: Request):
     """Runs each provider's health check (cheap model-list calls; no tokens are spent)."""
     gw = request.app.state.gateway
-    return {name: asdict(await p.health_check()) for name, p in gw.providers.items()}
+    out = {}
+    for name, p in gw.providers.items():
+        br = gw.reliability.breaker(name)
+        out[name] = {**asdict(await p.health_check()), "circuit": br.state, "consecutive_failures": br.failures,
+                     "circuit_reopens_in_s": round(br.remaining_open_s(), 1)}
+    return out
 
 
 @router.get("/v1/models")
@@ -60,3 +65,12 @@ async def invalidate_cache(
                            error_type="invalid_request_error")
     team = None if all else validate_team_id(x_team_id)
     return {"deleted": await cache.invalidate(team), "scope": "all" if all else team}
+
+
+@router.get("/v1/usage")
+async def team_usage(request: Request, x_team_id: str | None = Header(default=None)):
+    """This month's spend and the limits that apply to the team in X-Team-Id."""
+    limits = request.app.state.gateway.limits
+    if limits is None:
+        raise GatewayError(409, "limits_disabled", "usage limits are disabled")
+    return await limits.usage(validate_team_id(x_team_id))

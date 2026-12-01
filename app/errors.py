@@ -14,6 +14,7 @@ UNAVAILABLE = "unavailable"
 INVALID_RESPONSE = "invalid_response"
 AUTH = "auth"
 BAD_REQUEST = "bad_request"
+CIRCUIT_OPEN = "circuit_open"  # raised locally when a provider's breaker is open
 
 
 class ProviderError(Exception):

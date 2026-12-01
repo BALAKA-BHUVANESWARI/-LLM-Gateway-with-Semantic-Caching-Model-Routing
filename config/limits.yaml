@@ -1,0 +1,20 @@
+# Per-team usage controls (Redis). 0 = unlimited; a team field left out inherits from `default`.
+# Teams not listed use `default` unless strict_teams is true (then they get HTTP 403).
+# Mock-model (simulated) costs count toward budgets so the limits can be demonstrated without real spend.
+default:
+  requests_per_minute: 60        # token bucket: refills rpm/60 per second, burst = burst_requests or rpm
+  # burst_requests: 20
+  tokens_per_minute: 100000      # token bucket on input + output tokens (reserved up front, reconciled after the call)
+  monthly_budget_usd: 10.0       # resets at the start of each UTC month
+
+warn_at: [0.5, 0.8, 0.95]        # log + X-Budget-Warning header when spend crosses these fractions
+default_output_tokens: 1024      # assumed output size for reservations when a request sets no max_tokens
+strict_teams: false
+
+teams: {}
+#  research:
+#    requests_per_minute: 120
+#    monthly_budget_usd: 50
+#  intern-bot:
+#    requests_per_minute: 10
+#    monthly_budget_usd: 1

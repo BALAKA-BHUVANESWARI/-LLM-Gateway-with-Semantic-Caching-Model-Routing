@@ -17,7 +17,9 @@ import redis.asyncio as aioredis
 
 from .cache.embeddings import SentenceTransformerEmbedder
 from .cache.store import CacheService
-from .config import Pricing, Settings, load_pricing, load_routing, load_settings, setup_logging
+from .config import Pricing, Settings, load_limits, load_pricing, load_routing, load_settings, setup_logging
+from .services.limits import LimitService
+from .services.reliability import Reliability
 from .routing.router import ModelRouter
 from .errors import GatewayError
 from .providers import LLMProvider, build_providers
@@ -36,6 +38,8 @@ def create_app(
     providers: dict[str, LLMProvider] | None = None,
     pricing: Pricing | None = None,
     cache: CacheService | None = None,
+    limits: LimitService | None = None,
+    reliability: Reliability | None = None,
     env: Mapping[str, str] | None = None,
 ) -> FastAPI:
     if env is None:
@@ -48,7 +52,7 @@ def create_app(
 
     if cache is None and settings.cache.enabled:
         cache = CacheService(
-            aioredis.from_url(settings.cache.redis_url),
+            aioredis.from_url(settings.cache.redis_url, socket_connect_timeout=1, socket_timeout=2),
             SentenceTransformerEmbedder(settings.cache.embedding_model),
             settings.cache,
         )
@@ -68,8 +72,14 @@ def create_app(
             await p.aclose()
         if cache is not None:
             await cache.aclose()
+        if limits is not None:
+            await limits.aclose()
 
     app = FastAPI(title="Intelligent LLM Gateway", version="0.1.0", lifespan=lifespan)
+    reliability = reliability or Reliability(settings.reliability)
+    if limits is None and settings.limits_enabled:
+        limits = LimitService(aioredis.from_url(settings.cache.redis_url, socket_connect_timeout=1, socket_timeout=2), load_limits(settings.limits_config),
+                              f"{settings.cache.prefix}-limits")  # separate prefix: cache invalidation never touches it
     router = None
     if settings.routing_enabled:
         routing_cfg = load_routing(settings.routing_config, env)
@@ -83,8 +93,9 @@ def create_app(
                     "ml_classifier_unavailable_using_rules",
                     extra={"fields": {"error": f"{type(exc).__name__}: {exc}"[:200]}})
                 routing_cfg.classifier = "rules"
-        router = ModelRouter(routing_cfg, pricing, set(providers), ml)
-    app.state.gateway = GatewayService(settings, pricing, providers, cache, router)
+        router = ModelRouter(routing_cfg, pricing, set(providers), ml, provider_ok=reliability.available,
+                             cross_tier_fallback=settings.reliability.fallback_cross_tier)
+    app.state.gateway = GatewayService(settings, pricing, providers, cache, router, reliability, limits)
     app.include_router(chat.router)
     app.include_router(system.router)
 

@@ -163,6 +163,35 @@ What the numbers do and do not say:
   author-data result: the ML model learned the author's phrasing. Both miss GSM8K word problems (recall ~0.37-0.40) because
   they contain no "hard" keywords. The default classifier therefore stays `rules`.
 
+## Reliability and usage controls (Phase 5)
+
+**Retries / backoff** (`app/services/reliability.py`): retryable errors (`rate_limit`, `timeout`, `unavailable`, `invalid_response`; configurable via
+`RETRYABLE_KINDS`) are retried up to `RETRY_MAX_ATTEMPTS` (default 3) with exponential backoff (0.5 s, 1 s, ... capped, +-20% jitter). `Retry-After` is
+respected; if it exceeds `RETRY_MAX_AFTER_WAIT_S` (10 s) the gateway stops waiting and fails over. Non-retryable errors (400/401/403/404/422, blocked prompts) are
+returned immediately: never retried, never failed over.
+
+**Circuit breaker** (per provider): opens after `BREAKER_FAILURE_THRESHOLD` (5) consecutive retryable failures, rejects instantly for `BREAKER_OPEN_S` (30 s),
+then allows one half-open probe. Routing skips providers whose circuit is open; state is in `/health/providers` and `gateway_circuit_breaker_state`.
+
+**Fallback:** only for auto-routed requests, to the next-best model of the same tier (cost/latency order). A model named by the client (body or
+`X-Model-Override`) is never swapped: you get that model or its error. Cross-tier fallback (cheap<->strong) is off by default (`FALLBACK_CROSS_TIER`) because it
+silently changes cost or quality. Fallbacks are sequential (never parallel), logged, counted in `gateway_fallbacks_total` and returned as `X-Fallback-From`.
+If everything fails the client gets 429 / 504 / 502 / 503 (with `Retry-After` when known): failures are not hidden.
+
+**Rate limits** (`app/services/limits.py`, `config/limits.yaml`): per-team Redis token buckets for requests/minute (with burst) and tokens/minute. Token usage is
+*reserved* up front (estimated input + `max_tokens`, or 1024 if unset) and *reconciled* with the real usage after the call (refunded on failure). Violations return
+HTTP 429 + `Retry-After`. Cache hits count as requests but spend no tokens.
+
+**Budgets:** monthly (UTC) cost budget per team, stored as integer nano-USD in Redis. The worst-case cost is reserved atomically (Lua check-and-increment) before
+the provider call and settled to the actual cost after, so concurrent requests cannot overspend; tests fire 40 simultaneous reservations at a $10 budget and exactly 10
+succeed. Crossing `warn_at` fractions (50/80/95%) logs a warning, counts `gateway_budget_warnings_total` and adds `X-Budget-Warning`. Exhausted budget => HTTP **402**
+`budget_exceeded` (not 429, so clients do not retry-loop). Cache hits are still served (they cost nothing). Simulated mock costs count toward budgets.
+`GET /v1/usage` shows a team's spend and limits. `0` = unlimited; `strict_teams: true` rejects unknown teams with 403.
+
+Notes: the limits fail **open** if Redis is down (logged, `gateway_limits_errors_total`, skipped for 10 s); a single request can overshoot a budget by at most the
+amount its real cost exceeds its reservation (only when output exceeds `max_tokens`/the 1024 default estimate). Rate-limit state lives in Redis under a separate
+`<prefix>-limits:` namespace, so `DELETE /v1/cache` never resets it. On Windows use `127.0.0.1` rather than `localhost` for Redis (IPv6 resolution stalled connections ~2 s).
+
 ## Tests
 
 Cache tests need Redis Stack: `docker compose up -d redis` (they skip automatically if it is unreachable).
@@ -172,7 +201,7 @@ python -m pytest
 ```
 No real API calls are made (httpx `MockTransport` + the mock provider).
 
-## Phase 1 limitations (by design)
+## Current limitations
 
-No retries/fallback (Phase 5), rate limits and budgets (Phase 5),
-streaming and tool calls (rejected with 400), or multimodal message content.
+Streaming and tool calls are rejected with 400; message content must be text. Prometheus is scraped manually (`/metrics`): Prometheus/Grafana services and dashboards
+arrive in Phase 6. The limits and breaker state are per-Redis / per-process respectively (breaker state is in-memory, so each gateway process has its own).

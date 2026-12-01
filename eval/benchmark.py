@@ -396,7 +396,7 @@ def main() -> None:
     ap.add_argument("--skip-sweep", action="store_true")
     ap.add_argument("--mock-cheap-ms", type=float, default=50.0)
     ap.add_argument("--mock-strong-ms", type=float, default=150.0)
-    ap.add_argument("--redis-url", default="redis://localhost:6379")
+    ap.add_argument("--redis-url", default="redis://127.0.0.1:6379")
     ap.add_argument("--out-dir", default="eval/reports")
     args = ap.parse_args()
     global REPORT_DIR
