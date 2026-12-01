@@ -104,9 +104,7 @@ def test_source_id_header_only_with_debug_flag(make_cached_client):
 def test_benchmark_honours_a_personal_routing_config(tmp_path, monkeypatch):
     from eval.replay import build_app
     cfg_file = tmp_path / "routing.yaml"
-    cfg_file.write_text("default:
-  allowed_models: [mock-cheap]
-")
+    cfg_file.write_text("default:\n  allowed_models: [mock-cheap]\n")
     monkeypatch.setenv("ROUTING_CONFIG", str(cfg_file))
     app, _, _ = build_app("router_only", RunConfig(embedder=FakeEmbedder()))
     assert app.state.gateway.router.cfg.default.allowed_models == ["mock-cheap"]   # not silently the shared default
