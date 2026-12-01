@@ -37,7 +37,7 @@ class CacheSettings(BaseModel):
     prefix: str = "llmgw"
     version: str = "v1"  # bump to invalidate every cached entry
     ttl_s: int = 3600
-    semantic_threshold: float = Field(default=0.92, ge=0, le=1)  # conservative; tuned in Phase 4
+    semantic_threshold: float = Field(default=0.96, ge=0, le=1)  # raised from 0.92 after Phase 4 false-hit measurements
     max_temperature: float = 0.3  # requests above this (or without temperature) are not cached
     embedding_model: str = "sentence-transformers/all-MiniLM-L6-v2"
 

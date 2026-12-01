@@ -40,7 +40,7 @@ MAX_RETRIES_429 = 5
 class RunConfig:
     provider: str = "mock"                      # "mock" (simulated) or "real" (uses API keys from the environment)
     strong_model: str = "mock-strong"           # the baseline / cache-only model
-    threshold: float = 0.92
+    threshold: float = 0.96
     redis_url: str = "redis://localhost:6379"
     mock_latency_ms: dict[str, float] = field(default_factory=lambda: {"mock-cheap": 50.0, "mock-strong": 150.0})
     embedder: Any = None                        # shared across modes so the model loads once
