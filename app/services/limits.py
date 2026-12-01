@@ -197,6 +197,7 @@ class LimitService:
             ok, total = await self._reserve(keys=[key], args=[amount, limit, 40 * 86400])
             if int(ok) != 1:
                 metrics.BUDGET_REJECTIONS.inc()
+                metrics.BUDGET_USED_RATIO.labels(self.metric_team(team)).set(min(1.0, int(total) / limit))
                 log.warning("budget_rejected", extra={"fields": {
                     "team": team, "budget_usd": e.budget_usd, "spent_usd": int(total) / NANO}})
                 raise GatewayError(402, "budget_exceeded",

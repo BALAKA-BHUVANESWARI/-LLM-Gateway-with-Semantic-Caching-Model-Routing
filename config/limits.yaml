@@ -11,7 +11,12 @@ warn_at: [0.5, 0.8, 0.95]        # log + X-Budget-Warning header when spend cros
 default_output_tokens: 1024      # assumed output size for reservations when a request sets no max_tokens
 strict_teams: false
 
-teams: {}
+teams:
+  demo-rate:      # tiny request limit: the traffic script trips 429s here
+    requests_per_minute: 6
+    burst_requests: 3
+  demo-budget:    # tiny budget: the traffic script exhausts it (402) and crosses the warning thresholds
+    monthly_budget_usd: 0.0002
 #  research:
 #    requests_per_minute: 120
 #    monthly_budget_usd: 50

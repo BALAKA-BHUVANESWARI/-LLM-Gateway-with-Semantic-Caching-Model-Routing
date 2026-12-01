@@ -162,6 +162,10 @@ class GatewayService:
         metrics.TOKENS.labels(model, "input").inc(completion.prompt_tokens)
         metrics.TOKENS.labels(model, "output").inc(completion.completion_tokens)
         metrics.COST_USD.labels(model, str(cost.simulated).lower()).inc(cost.total_usd)
+        baseline = self.pricing.models.get(self.settings.default_model)
+        if decision.source == "auto" and baseline is not None:   # what the default (strong) model would have cost
+            counterfactual = calculate_cost(baseline, completion.prompt_tokens, completion.completion_tokens).total_usd
+            metrics.ROUTING_SAVINGS_USD.labels(str(cost.simulated).lower()).inc(max(0.0, counterfactual - cost.total_usd))
         # Prompt/response text is intentionally never logged.
         log.info("llm_request", extra={"fields": {
             "team": team_id, "provider": info.provider, "model": model, "attempts": attempts,

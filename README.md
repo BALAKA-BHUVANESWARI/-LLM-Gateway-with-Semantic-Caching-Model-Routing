@@ -17,15 +17,48 @@ uvicorn app.main:create_app --factory --reload
 
 Docs: http://localhost:8000/docs · Metrics: http://localhost:8000/metrics
 
-## Run with Docker
+## Run with Docker (full stack)
 
 ```powershell
-docker compose up --build        # app on :8000, Redis Stack (unused until Phase 2)
-docker compose logs -f app       # structured JSON logs
-docker compose ps                # container health
-docker compose restart app
-docker compose down              # stop; add -v to also delete Redis data
+docker compose up --build          # gateway + Redis Stack + Prometheus + Grafana (first build downloads PyTorch CPU + the MiniLM model)
 ```
+
+| What | URL |
+|---|---|
+| Gateway + OpenAPI docs | http://localhost:8000 , http://localhost:8000/docs |
+| Metrics (raw) | http://localhost:8000/metrics |
+| Prometheus | http://localhost:9090 (Status -> Targets: `llm-gateway` should be UP) |
+| Grafana | http://localhost:3000 , login `admin` / `$GRAFANA_ADMIN_PASSWORD` (default `admin`: local only, ports are bound to 127.0.0.1) -> folder *LLM Gateway* -> dashboard *LLM Gateway* |
+
+```powershell
+docker compose up -d                       # start in the background
+docker compose down                        # stop (data is kept in volumes)
+docker compose restart app                 # restart one service (also: redis, prometheus, grafana)
+docker compose logs -f app                 # structured JSON logs (prompts are never logged)
+docker compose ps                          # state + health of every container
+docker inspect --format "{{.State.Health.Status}}" llm_gateway-app-1
+docker compose down -v                     # RESET all local data: cache, budgets/rate limits, Prometheus history, Grafana state
+python scripts/demo_traffic.py             # send varied traffic so every dashboard panel has data
+$env:MOCK_ERROR_RATE="0.4"; docker compose up -d app   # inject provider failures -> retries / breaker / 5xx panels (unset to go back)
+```
+
+Services: `app` (Dockerfile health check on `/health`), `redis` (redis-stack-server with `--appendonly yes`, so budgets, rate-limit state and the cache
+survive restarts), `prometheus` (scrapes `app:8000/metrics` every 5 s, 15 d retention), `grafana` (datasource + dashboard provisioned from
+`dashboards/grafana/`, nothing to click). Start order is enforced with health-based `depends_on`; all services `restart: unless-stopped`; image tags are pinned.
+Ollama is intentionally not included: it would add a large service and model downloads, and the mock provider already covers keyless local runs.
+Put real keys in `.env` (copy `.env.example`); compose reads it automatically.
+
+### Monitoring
+
+The dashboard (34 panels) covers: total requests and status codes, end-to-end latency (avg / P50 / P95), exact vs semantic hit rate, cache outcomes and misses,
+semantic similarity and rejections, estimated cost by model, tokens, cache and routing savings, model distribution, routing decisions, LLM latency by model,
+provider failures, retries, fallbacks, circuit breaker state, rate-limit violations, team budget usage, fail-open backend errors, and the last offline
+evaluation run's false-hit rate and cost savings (static gauges loaded from `eval/reports/threshold_0.96/summary.json`: *not live traffic*).
+Metric labels are bounded (model/provider/route templates; `team` appears only on the budget gauge, and only for teams in `config/limits.yaml`, else `other`).
+
+Caveats: costs are estimates (simulated for mock models) and the routing saving is a counterfactual against `DEFAULT_MODEL`; percentiles come from histogram buckets;
+counters reset when the app restarts (Prometheus handles that, but a series seen only once shows `increase` = 0); the budget gauge updates when a team's request
+settles or is rejected, so it can lag after a restart; with only the mock provider there are no cross-provider fallbacks to chart (they are covered by tests).
 
 ## Providers and models
 
@@ -203,5 +236,4 @@ No real API calls are made (httpx `MockTransport` + the mock provider).
 
 ## Current limitations
 
-Streaming and tool calls are rejected with 400; message content must be text. Prometheus is scraped manually (`/metrics`): Prometheus/Grafana services and dashboards
-arrive in Phase 6. The limits and breaker state are per-Redis / per-process respectively (breaker state is in-memory, so each gateway process has its own).
+Streaming and tool calls are rejected with 400; message content must be text. The limits and breaker state are per-Redis / per-process respectively (breaker state is in-memory, so each gateway process has its own).

@@ -1,0 +1,13 @@
+# Scrapes the gateway's /metrics (Docker network name `app`) every 5 s: short on purpose for a local demo.
+global:
+  scrape_interval: 5s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: llm-gateway
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["app:8000"]
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]

@@ -55,3 +55,39 @@ BUDGET_REJECTIONS = Counter("gateway_budget_rejections_total", "Requests rejecte
 BUDGET_WARNINGS = Counter("gateway_budget_warnings_total", "Budget warning thresholds crossed", ["threshold"])
 BUDGET_USED_RATIO = Gauge("gateway_team_budget_used_ratio", "Monthly budget used (configured teams only)", ["team"])
 LIMITS_ERRORS = Counter("gateway_limits_errors_total", "Limits backend errors (fail-open)", ["op"])
+
+# ---- HTTP level, routing savings, last evaluation (Phase 6) ----
+HTTP_REQUESTS = Counter("gateway_http_requests_total", "HTTP requests handled", ["route", "status"])
+HTTP_LATENCY = Histogram(
+    "gateway_http_request_duration_seconds", "End-to-end request latency (cache + routing + provider + limits)", ["route"],
+    buckets=(0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60),
+)
+ROUTING_SAVINGS_USD = Counter(
+    "gateway_routing_savings_usd_total",
+    "Counterfactual saving of routing: cost of DEFAULT_MODEL for the same tokens minus the cost of the routed model", ["simulated"],
+)
+# Static gauges describing the most recent offline evaluation run (eval/reports/summary.json), not live traffic.
+EVAL_FALSE_HIT_RATE = Gauge("gateway_eval_false_hit_rate", "False semantic hits / semantic hits in the last evaluation run", ["mode", "simulated"])
+EVAL_CACHE_HIT_RATE = Gauge("gateway_eval_cache_hit_rate", "Cache hit rate in the last evaluation run (cold pass)", ["mode", "simulated"])
+EVAL_COST_SAVED_PCT = Gauge("gateway_eval_cost_saved_percent", "Cost saved vs baseline in the last evaluation run (cold pass)", ["mode", "simulated"])
+
+
+def load_eval_gauges(path) -> bool:
+    """Expose the last evaluation run's headline numbers so a dashboard can show them. Returns False if no run exists."""
+    import json
+    from pathlib import Path
+
+    p = Path(path)
+    if not p.exists():
+        return False
+    s = json.loads(p.read_text(encoding="utf-8"))
+    sim = str(bool(s.get("simulated"))).lower()
+    base = s["cold"]["baseline"]["cost_usd"]
+    for mode, c in s["cold"].items():
+        if c.get("hit_rate") is not None and mode in ("cache_only", "cache_router"):
+            EVAL_CACHE_HIT_RATE.labels(mode, sim).set(c["hit_rate"])
+            if c.get("false_hit_rate") is not None:
+                EVAL_FALSE_HIT_RATE.labels(mode, sim).set(c["false_hit_rate"])
+        if mode != "baseline" and base > 0:
+            EVAL_COST_SAVED_PCT.labels(mode, sim).set(100 * (base - c["cost_usd"]) / base)
+    return True
