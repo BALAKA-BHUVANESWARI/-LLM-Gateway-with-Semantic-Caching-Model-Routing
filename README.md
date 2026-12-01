@@ -206,7 +206,9 @@ What the numbers do and do not say:
 **Retries / backoff** (`app/services/reliability.py`): retryable errors (`rate_limit`, `timeout`, `unavailable`, `invalid_response`; configurable via
 `RETRYABLE_KINDS`) are retried up to `RETRY_MAX_ATTEMPTS` (default 3) with exponential backoff (0.5 s, 1 s, ... capped, +-20% jitter). `Retry-After` is
 respected; if it exceeds `RETRY_MAX_AFTER_WAIT_S` (10 s) the gateway stops waiting and fails over. Non-retryable errors (400/401/403/404/422, blocked prompts) are
-returned immediately: never retried, never failed over.
+returned immediately: never retried, never failed over. One special case: HTTP 404 from a provider (`model_unavailable`: the model was withdrawn or is closed to your account, even if the provider's
+`/models` list still shows it) is never retried either, but an *auto-routed* request falls back to another model, routing avoids that model for 10 minutes, and a
+*named* model returns a clear `502 model_unavailable` pointing at `scripts/list_models.py`.
 
 **Circuit breaker** (per provider): opens after `BREAKER_FAILURE_THRESHOLD` (5) consecutive retryable failures, rejects instantly for `BREAKER_OPEN_S` (30 s),
 then allows one half-open probe. Routing skips providers whose circuit is open; state is in `/health/providers` and `gateway_circuit_breaker_state`.

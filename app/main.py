@@ -95,7 +95,7 @@ def create_app(
                     "ml_classifier_unavailable_using_rules",
                     extra={"fields": {"error": f"{type(exc).__name__}: {exc}"[:200]}})
                 routing_cfg.classifier = "rules"
-        router = ModelRouter(routing_cfg, pricing, set(providers), ml, provider_ok=reliability.available,
+        router = ModelRouter(routing_cfg, pricing, set(providers), ml, provider_ok=reliability.available, model_ok=reliability.model_available,
                              cross_tier_fallback=settings.reliability.fallback_cross_tier)
     app.state.gateway = GatewayService(settings, pricing, providers, cache, router, reliability, limits)
     app.include_router(chat.router)
