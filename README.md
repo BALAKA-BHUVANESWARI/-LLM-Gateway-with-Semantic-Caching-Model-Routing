@@ -170,6 +170,8 @@ context cases and 10 system-prompt variants. A debug-only header (`EVAL_DEBUG_HE
 cache hit was served from, so false hits are judged against ground-truth groups. Full results: **`eval/reports/report.md`**
 (threshold 0.92) and `eval/reports/threshold_0.96/report.md`; sweep data and plot: `threshold_sweep.csv/png`.
 
+**Daily token limits.** Free tiers also cap tokens *per day* (Groq: 200,000/day for `gpt-oss-120b`), refilled continuously (~139 tokens/min). Once it is spent a real run crawls: one ~1,000-token request every several minutes. `python scripts/check_groq_limits.py` shows your state, and `eval.benchmark --provider real` now runs a **pre-flight** probe and aborts with the provider's message instead of crawling (skip with `--skip-preflight`). Plan real runs around the daily budget (a 43-request subset with low reasoning effort needs roughly 50-100k tokens on the strong model) and do not re-run experiments needlessly.
+
 **Real runs on a rate-limited (free-tier) account.** Groq's tokens-per-minute limit is checked against the prompt plus the *requested* `max_tokens`, not the
 tokens actually used. With 8,000 TPM and `--max-tokens 2048` that is only ~3 requests per minute whatever the answers' real length, so a 64-request mode takes ~20 minutes.
 Ways to cut that: a lower `--max-tokens` (but reasoning models spend it on hidden thinking, so too low truncates answers), `GROQ_REASONING_EFFORT=low` in `.env`
