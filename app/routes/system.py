@@ -1,6 +1,9 @@
 from dataclasses import asdict
 
-from fastapi import APIRouter, Request, Response
+from fastapi import APIRouter, Header, Request, Response
+
+from ..errors import GatewayError
+from .chat import validate_team_id
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
 router = APIRouter()
@@ -35,3 +38,25 @@ async def list_models(request: Request):
 @router.get("/metrics")
 async def metrics_endpoint():
     return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
+
+
+@router.get("/health/cache")
+async def cache_health(request: Request):
+    cache = request.app.state.gateway.cache
+    return await cache.health() if cache else {"enabled": False}
+
+
+@router.delete("/v1/cache")
+async def invalidate_cache(
+    request: Request, all: bool = False, x_team_id: str | None = Header(default=None)
+):
+    """Invalidate cached entries for the team in X-Team-Id, or everything with ?all=true.
+    (Auth for this admin action is out of scope for the local-first build.)"""
+    cache = request.app.state.gateway.cache
+    if cache is None:
+        raise GatewayError(409, "cache_disabled", "caching is disabled")
+    if not all and x_team_id is None:
+        raise GatewayError(400, "team_required", "send X-Team-Id, or use ?all=true",
+                           error_type="invalid_request_error")
+    team = None if all else validate_team_id(x_team_id)
+    return {"deleted": await cache.invalidate(team), "scope": "all" if all else team}

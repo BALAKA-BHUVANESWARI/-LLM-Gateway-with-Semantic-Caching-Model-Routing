@@ -10,6 +10,13 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
+import asyncio
+import logging
+
+import redis.asyncio as aioredis
+
+from .cache.embeddings import SentenceTransformerEmbedder
+from .cache.store import CacheService
 from .config import Pricing, Settings, load_pricing, load_settings, setup_logging
 from .errors import GatewayError
 from .providers import LLMProvider, build_providers
@@ -27,6 +34,7 @@ def create_app(
     settings: Settings | None = None,
     providers: dict[str, LLMProvider] | None = None,
     pricing: Pricing | None = None,
+    cache: CacheService | None = None,
     env: Mapping[str, str] | None = None,
 ) -> FastAPI:
     if env is None:
@@ -37,14 +45,31 @@ def create_app(
     pricing = pricing or load_pricing(settings.pricing_file)
     providers = providers if providers is not None else build_providers(settings, env)
 
+    if cache is None and settings.cache.enabled:
+        cache = CacheService(
+            aioredis.from_url(settings.cache.redis_url),
+            SentenceTransformerEmbedder(settings.cache.embedding_model),
+            settings.cache,
+        )
+
     @asynccontextmanager
     async def lifespan(_: FastAPI):
+        if cache is not None:
+            if hasattr(cache.embedder, "load") and not getattr(cache.embedder, "loaded", True):
+                await asyncio.to_thread(cache.embedder.load)  # load the model before serving traffic
+            try:
+                await cache.ensure_index()
+            except Exception as exc:  # Redis not up yet: stay available, retry lazily
+                logging.getLogger("gateway.cache").warning(
+                    "cache_unavailable_at_startup", extra={"fields": {"error": type(exc).__name__}})
         yield
         for p in providers.values():
             await p.aclose()
+        if cache is not None:
+            await cache.aclose()
 
     app = FastAPI(title="Intelligent LLM Gateway", version="0.1.0", lifespan=lifespan)
-    app.state.gateway = GatewayService(settings, pricing, providers)
+    app.state.gateway = GatewayService(settings, pricing, providers, cache)
     app.include_router(chat.router)
     app.include_router(system.router)
 

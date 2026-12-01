@@ -29,12 +29,25 @@ class MockSettings(BaseModel):
     seed: int | None = None
 
 
+class CacheSettings(BaseModel):
+    enabled: bool = True
+    semantic_enabled: bool = True
+    redis_url: str = "redis://localhost:6379"
+    prefix: str = "llmgw"
+    version: str = "v1"  # bump to invalidate every cached entry
+    ttl_s: int = 3600
+    semantic_threshold: float = Field(default=0.92, ge=0, le=1)  # conservative; tuned in Phase 4
+    max_temperature: float = 0.3  # requests above this (or without temperature) are not cached
+    embedding_model: str = "sentence-transformers/all-MiniLM-L6-v2"
+
+
 class Settings(BaseModel):
     default_model: str = "mock-strong"
     pricing_file: Path = Path("config/pricing.yaml")
     provider_timeout_s: float = 30.0
     log_level: str = "INFO"
     mock: MockSettings = MockSettings()
+    cache: CacheSettings = CacheSettings()
 
 
 def load_settings(env: Mapping[str, str] | None = None) -> Settings:
@@ -51,6 +64,16 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         error_rate=float(env.get("MOCK_ERROR_RATE", 0)),
         seed=int(env["MOCK_SEED"]) if env.get("MOCK_SEED") else None,
     )
+    c = s.cache
+    c.enabled = env.get("CACHE_ENABLED", "true").lower() in ("1", "true", "yes")
+    c.semantic_enabled = env.get("SEMANTIC_CACHE_ENABLED", "true").lower() in ("1", "true", "yes")
+    c.redis_url = env.get("REDIS_URL", c.redis_url)
+    c.prefix = env.get("CACHE_PREFIX", c.prefix)
+    c.version = env.get("CACHE_VERSION", c.version)
+    c.ttl_s = int(env.get("CACHE_TTL_S", c.ttl_s))
+    c.semantic_threshold = float(env.get("SEMANTIC_THRESHOLD", c.semantic_threshold))
+    c.max_temperature = float(env.get("CACHE_MAX_TEMPERATURE", c.max_temperature))
+    c.embedding_model = env.get("EMBEDDING_MODEL", c.embedding_model)
     return s
 
 
