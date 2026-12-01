@@ -38,3 +38,9 @@ Responses are OpenAI-shaped plus a `gateway` block (provider, model, latency, es
 python -m pytest
 ```
 Tests use `httpx.MockTransport` and the mock provider; no real API calls are made.
+
+## Bulk evaluation (mock only)
+
+```powershell
+python scripts/bulk_eval.py --n 500 --primary-error-rate 0.3
+```

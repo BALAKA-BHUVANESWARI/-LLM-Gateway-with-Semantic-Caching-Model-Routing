@@ -19,15 +19,20 @@ class MockProvider(LLMProvider):
         self.settings = settings
         self._script = list(settings.script)
         self.calls = 0
+        self._rng = random.Random(settings.seed)
 
     def _next_mode(self) -> str:
-        return self._script.pop(0) if self._script else self.settings.mode
+        if self._script:
+            return self._script.pop(0)
+        if self.settings.error_rate and self._rng.random() < self.settings.error_rate:
+            return self.settings.error_mode
+        return self.settings.mode
 
     async def _complete(self, request: ChatCompletionRequest, model: str) -> Completion:
         self.calls += 1
         s = self.settings
         mode = self._next_mode()
-        delay = s.latency_ms + random.uniform(0, s.latency_jitter_ms)
+        delay = s.latency_ms + self._rng.uniform(0, s.latency_jitter_ms)
         if delay > 0:
             await asyncio.sleep(delay / 1000)
 

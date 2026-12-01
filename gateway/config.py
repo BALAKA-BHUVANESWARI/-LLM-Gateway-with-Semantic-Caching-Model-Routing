@@ -32,6 +32,9 @@ class MockSettings(BaseModel):
     retry_after_s: float | None = 1.0
     completion_tokens: int | None = None  # fixed simulated output size; None = derive from text
     script: list[str] = Field(default_factory=list)  # per-call modes consumed in order
+    error_rate: float = 0.0  # fraction of calls that fail with `error_mode` (bulk evaluation)
+    error_mode: Literal["timeout", "rate_limit", "failure", "bad_request"] = "failure"
+    seed: int | None = None
     pricing: dict[str, Pricing] = Field(default_factory=dict)
 
 
