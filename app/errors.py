@@ -1,4 +1,4 @@
-"""Provider error model and HTTP error classification."""
+"""Error types and HTTP error classification."""
 from __future__ import annotations
 
 import email.utils
@@ -7,7 +7,7 @@ import re
 import time
 from typing import Mapping
 
-# kinds
+# provider error kinds
 RATE_LIMIT = "rate_limit"
 TIMEOUT = "timeout"
 UNAVAILABLE = "unavailable"
@@ -17,7 +17,7 @@ BAD_REQUEST = "bad_request"
 
 
 class ProviderError(Exception):
-    """An error from a provider. `retryable` decides whether fallback/retry is allowed."""
+    """Raised by providers. `retryable` is used by Phase 5 retry/fallback logic."""
 
     def __init__(
         self,
@@ -38,31 +38,24 @@ class ProviderError(Exception):
         self.retry_after = retry_after
 
 
-class RoutingError(ValueError):
-    """The request cannot be routed (e.g. pinned provider is not configured)."""
+class GatewayError(Exception):
+    """An error returned to the client as an OpenAI-style JSON error."""
 
-
-class AllProvidersFailed(Exception):
-    def __init__(self, errors: list[ProviderError], attempts: list) -> None:
-        super().__init__("all providers failed" if errors else "no providers available")
-        self.errors = errors
-        self.attempts = attempts
-
-    @property
-    def retry_after(self) -> float | None:
-        values = [e.retry_after for e in self.errors if e.retry_after is not None]
-        return min(values) if values else None
-
-    @property
-    def http_status(self) -> int:
-        if not self.errors:
-            return 503
-        kinds = {e.kind for e in self.errors}
-        if kinds == {RATE_LIMIT}:
-            return 429
-        if kinds == {TIMEOUT}:
-            return 504
-        return 502
+    def __init__(
+        self,
+        status_code: int,
+        code: str,
+        message: str,
+        *,
+        error_type: str = "gateway_error",
+        retry_after: float | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+        self.code = code
+        self.message = message
+        self.error_type = error_type
+        self.retry_after = retry_after
 
 
 def parse_retry_after(headers: Mapping[str, str], body_text: str = "") -> float | None:
@@ -73,8 +66,7 @@ def parse_retry_after(headers: Mapping[str, str], body_text: str = "") -> float 
             return max(0.0, float(value))
         except ValueError:
             try:
-                dt = email.utils.parsedate_to_datetime(value)
-                return max(0.0, dt.timestamp() - time.time())
+                return max(0.0, email.utils.parsedate_to_datetime(value).timestamp() - time.time())
             except (TypeError, ValueError):
                 pass
     match = re.search(r'"retryDelay"\s*:\s*"([\d.]+)s"', body_text or "")
@@ -95,13 +87,12 @@ def error_from_http(
     provider: str, status: int, headers: Mapping[str, str], body_text: str
 ) -> ProviderError:
     message = _extract_message(body_text) or f"HTTP {status}"
-    retry_after = parse_retry_after(headers, body_text)
-    common = dict(status_code=status, retry_after=retry_after)
+    common = dict(status_code=status, retry_after=parse_retry_after(headers, body_text))
     if status == 429:
         return ProviderError(provider, message, kind=RATE_LIMIT, retryable=True, **common)
     if status == 408:
         return ProviderError(provider, message, kind=TIMEOUT, retryable=True, **common)
-    if status >= 500:
+    if status >= 500:  # includes Anthropic's 529 "overloaded"
         return ProviderError(provider, message, kind=UNAVAILABLE, retryable=True, **common)
     if status in (401, 403):
         return ProviderError(provider, message, kind=AUTH, retryable=False, **common)

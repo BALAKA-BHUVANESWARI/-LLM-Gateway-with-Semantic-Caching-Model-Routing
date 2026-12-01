@@ -1,0 +1,31 @@
+services:
+  app:
+    build: .
+    ports: ["8000:8000"]
+    environment:   # values come from your shell or the git-ignored .env file
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      DEFAULT_MODEL: ${DEFAULT_MODEL:-mock-strong}
+      PROVIDER_TIMEOUT_S: ${PROVIDER_TIMEOUT_S:-30}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      MOCK_MODE: ${MOCK_MODE:-success}
+      MOCK_LATENCY_MS: ${MOCK_LATENCY_MS:-0}
+      REDIS_URL: redis://redis:6379   # not used until Phase 2
+    depends_on:
+      redis: {condition: service_healthy}
+    restart: unless-stopped
+
+  redis:
+    image: redis/redis-stack-server:7.2.0-v13   # includes the search/vector module needed in Phase 2
+    volumes: ["redis-data:/data"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+
+volumes:
+  redis-data:

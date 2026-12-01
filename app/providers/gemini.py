@@ -1,8 +1,8 @@
-"""Google AI Studio Gemini adapter (generateContent API -> common format)."""
+"""Google AI Studio Gemini adapter (generateContent API -> neutral Completion)."""
 from __future__ import annotations
 
 from ..errors import BAD_REQUEST, INVALID_RESPONSE, ProviderError
-from ..schemas import ChatCompletionRequest, text_of
+from ..schemas.chat import ChatCompletionRequest
 from .base import Completion, HTTPProvider, estimate_tokens
 
 _FINISH = {
@@ -16,32 +16,23 @@ _FINISH = {
 }
 
 
-def _strip_models_prefix(model: str) -> str:
-    return model.removeprefix("models/")
-
-
 class GeminiProvider(HTTPProvider):
     name = "gemini"
     health_path = "/models?pageSize=1"
 
     def _auth_headers(self) -> dict[str, str]:
         # Header instead of ?key= so the key never lands in URLs or logs.
-        return {"x-goog-api-key": self._api_key or ""}
+        return {"x-goog-api-key": self._api_key}
 
     def _build_body(self, request: ChatCompletionRequest) -> dict:
-        system = [text_of(m.content) for m in request.messages if m.role == "system"]
+        system = [m.content for m in request.messages if m.role == "system"]
         contents = [
-            {
-                "role": "model" if m.role == "assistant" else "user",
-                "parts": [{"text": text_of(m.content)}],
-            }
+            {"role": "model" if m.role == "assistant" else "user", "parts": [{"text": m.content}]}
             for m in request.messages
             if m.role != "system"
         ]
         if not contents:
-            raise ProviderError(
-                self.name, "at least one user/assistant message is required", kind=BAD_REQUEST
-            )
+            raise ProviderError(self.name, "at least one user message is required", kind=BAD_REQUEST)
         body: dict = {"contents": contents}
         if system:
             body["systemInstruction"] = {"parts": [{"text": "\n\n".join(system)}]}
@@ -59,12 +50,9 @@ class GeminiProvider(HTTPProvider):
             body["generationConfig"] = gen
         return body
 
-    async def _complete(self, request: ChatCompletionRequest, model: str) -> Completion:
-        body = self._build_body(request)
-        resp = await self._request(
-            "POST", f"/models/{_strip_models_prefix(model)}:generateContent", json=body
-        )
-        data = self._json(resp)
+    async def complete(self, request: ChatCompletionRequest, model: str) -> Completion:
+        path = f"/models/{model.removeprefix('models/')}:generateContent"
+        data = self._json(await self._request("POST", path, json=self._build_body(request)))
 
         candidates = data.get("candidates") or []
         if not candidates:
@@ -84,7 +72,7 @@ class GeminiProvider(HTTPProvider):
         # Thinking tokens are billed as output tokens.
         completion = usage.get("candidatesTokenCount", 0) + usage.get("thoughtsTokenCount", 0)
         if prompt is None:
-            prompt = sum(estimate_tokens(text_of(m.content)) for m in request.messages)
+            prompt = sum(estimate_tokens(m.content) for m in request.messages)
         if not usage:
             completion = estimate_tokens(content)
         return Completion(content, finish, int(prompt), int(completion))
