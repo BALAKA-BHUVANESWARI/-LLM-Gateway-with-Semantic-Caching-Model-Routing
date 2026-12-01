@@ -12,10 +12,11 @@ Caching, routing, evaluation, reliability and Grafana come in later phases.
 python -m venv .venv; .venv\Scripts\activate
 pip install -r requirements.txt
 copy .env.example .env          # add keys for the providers you want; leave the rest empty
-uvicorn app.main:create_app --factory --reload
+python -m uvicorn app.main:create_app --factory --port 8010 --reload
 ```
 
-Docs: http://localhost:8000/docs · Metrics: http://localhost:8000/metrics
+The gateway uses port **8010** on your machine (8000 is often taken by other projects). Docker: change it with `GATEWAY_PORT` in `.env`; local `uvicorn`: change `--port`.
+Docs: http://localhost:8010/docs · Metrics: http://localhost:8010/metrics
 
 ## Run with Docker (full stack)
 
@@ -25,8 +26,8 @@ docker compose up --build          # gateway + Redis Stack + Prometheus + Grafan
 
 | What | URL |
 |---|---|
-| Gateway + OpenAPI docs | http://localhost:8000 , http://localhost:8000/docs |
-| Metrics (raw) | http://localhost:8000/metrics |
+| Gateway + OpenAPI docs | http://localhost:8010 , http://localhost:8010/docs |
+| Metrics (raw) | http://localhost:8010/metrics |
 | Prometheus | http://localhost:9090 (Status -> Targets: `llm-gateway` should be UP) |
 | Grafana | http://localhost:3000 , login `admin` / `$GRAFANA_ADMIN_PASSWORD` (default `admin`: local only, ports are bound to 127.0.0.1) -> folder *LLM Gateway* -> dashboard *LLM Gateway* |
 
@@ -77,7 +78,7 @@ check them against provider pricing pages. Mock-model costs are flagged simulate
 ## API
 
 ```powershell
-curl http://localhost:8000/v1/chat/completions -H "Content-Type: application/json" -H "X-Team-Id: team-a" `
+curl http://localhost:8010/v1/chat/completions -H "Content-Type: application/json" -H "X-Team-Id: team-a" `
   -d '{"model":"mock-cheap","messages":[{"role":"user","content":"What is the capital of France?"}]}'
 ```
 
