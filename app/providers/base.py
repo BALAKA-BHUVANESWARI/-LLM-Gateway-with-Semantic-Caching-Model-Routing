@@ -1,4 +1,8 @@
-"""Common provider interface plus shared HTTP plumbing."""
+"""Common provider interface plus shared httpx plumbing.
+
+Each provider converts the gateway's request to its own API format and converts the reply
+back into a neutral `Completion`. The gateway never sees provider-specific payloads.
+"""
 from __future__ import annotations
 
 import math
@@ -9,32 +13,17 @@ from datetime import datetime, timezone
 
 import httpx
 
-from ..config import Pricing
-from ..errors import (
-    INVALID_RESPONSE,
-    TIMEOUT,
-    UNAVAILABLE,
-    ProviderError,
-    error_from_http,
-)
-from ..schemas import (
-    ChatCompletionRequest,
-    ChatCompletionResponse,
-    Choice,
-    GatewayInfo,
-    ResponseMessage,
-    Usage,
-)
+from ..errors import INVALID_RESPONSE, TIMEOUT, UNAVAILABLE, ProviderError, error_from_http
+from ..schemas.chat import ChatCompletionRequest
 
 
 def estimate_tokens(text: str) -> int:
+    """Rough fallback (~4 chars/token) used only when a provider omits usage."""
     return max(1, math.ceil(len(text) / 4))
 
 
 @dataclass
 class Completion:
-    """Provider-neutral result produced by each adapter."""
-
     content: str
     finish_reason: str
     prompt_tokens: int
@@ -45,7 +34,7 @@ class Completion:
 class HealthStatus:
     provider: str
     healthy: bool
-    latency_ms: float | None = None
+    latency_ms: float
     detail: str = ""
     checked_at: str = ""
 
@@ -53,54 +42,14 @@ class HealthStatus:
 class LLMProvider(ABC):
     name: str = "base"
 
-    def __init__(self, *, model: str, pricing: dict[str, Pricing] | None = None) -> None:
-        self.default_model = model
-        self.pricing = pricing or {}
-
     @abstractmethod
-    async def _complete(self, request: ChatCompletionRequest, model: str) -> Completion: ...
+    async def complete(self, request: ChatCompletionRequest, model: str) -> Completion: ...
 
     @abstractmethod
     async def health_check(self) -> HealthStatus: ...
 
-    async def aclose(self) -> None:  # pragma: no cover - default no-op
+    async def aclose(self) -> None:
         return None
-
-    def estimate_cost(self, model: str, prompt: int, completion: int) -> float | None:
-        price = self.pricing.get(model)
-        if price is None:
-            return None
-        return (prompt * price.input_per_1m + completion * price.output_per_1m) / 1_000_000
-
-    async def chat(
-        self, request: ChatCompletionRequest, model: str | None = None
-    ) -> ChatCompletionResponse:
-        model = model or self.default_model
-        start = time.perf_counter()
-        result = await self._complete(request, model)
-        latency_ms = (time.perf_counter() - start) * 1000
-        return ChatCompletionResponse(
-            model=model,
-            choices=[
-                Choice(
-                    message=ResponseMessage(content=result.content),
-                    finish_reason=result.finish_reason,
-                )
-            ],
-            usage=Usage(
-                prompt_tokens=result.prompt_tokens,
-                completion_tokens=result.completion_tokens,
-                total_tokens=result.prompt_tokens + result.completion_tokens,
-            ),
-            gateway=GatewayInfo(
-                provider=self.name,
-                model=model,
-                latency_ms=round(latency_ms, 2),
-                estimated_cost_usd=self.estimate_cost(
-                    model, result.prompt_tokens, result.completion_tokens
-                ),
-            ),
-        )
 
     def _health(self, healthy: bool, started: float, detail: str = "") -> HealthStatus:
         return HealthStatus(
@@ -113,21 +62,21 @@ class LLMProvider(ABC):
 
 
 class HTTPProvider(LLMProvider):
-    """Async httpx-based provider. API key is injected, never read from files."""
+    """Async httpx provider. The API key is injected by the factory from the environment."""
 
     health_path = "/models"
 
     def __init__(
         self,
         *,
-        model: str,
         base_url: str,
-        api_key: str | None,
+        api_key: str,
         timeout_s: float = 30.0,
-        pricing: dict[str, Pricing] | None = None,
+        name: str | None = None,
         client: httpx.AsyncClient | None = None,
     ) -> None:
-        super().__init__(model=model, pricing=pricing)
+        if name:
+            self.name = name
         self.base_url = base_url.rstrip("/")
         self._api_key = api_key
         self.timeout_s = timeout_s
@@ -140,11 +89,7 @@ class HTTPProvider(LLMProvider):
         headers = {**self._auth_headers(), **kwargs.pop("headers", {})}
         try:
             resp = await self._client.request(
-                method,
-                self.base_url + path,
-                headers=headers,
-                timeout=self.timeout_s,
-                **kwargs,
+                method, self.base_url + path, headers=headers, timeout=self.timeout_s, **kwargs
             )
         except httpx.TimeoutException as exc:
             raise ProviderError(
@@ -162,11 +107,11 @@ class HTTPProvider(LLMProvider):
         try:
             data = resp.json()
         except ValueError:
-            raise ProviderError(
-                self.name, "non-JSON response", kind=INVALID_RESPONSE, retryable=True
-            ) from None
+            data = None
         if not isinstance(data, dict):
-            raise ProviderError(self.name, "unexpected response shape", kind=INVALID_RESPONSE, retryable=True)
+            raise ProviderError(
+                self.name, "unexpected response body", kind=INVALID_RESPONSE, retryable=True
+            )
         return data
 
     async def health_check(self) -> HealthStatus:

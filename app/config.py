@@ -1,0 +1,88 @@
+"""Settings (environment variables), model pricing (YAML) and logging setup."""
+from __future__ import annotations
+
+import json
+import logging
+import os
+from pathlib import Path
+from typing import Literal, Mapping
+
+import yaml
+from pydantic import BaseModel, Field
+
+# provider -> (API key env var, base URL env var, default base URL). Keys are read from the
+# environment only and are never stored in Settings, logged, or returned to clients.
+PROVIDER_ENDPOINTS = {
+    "openai": ("OPENAI_API_KEY", "OPENAI_BASE_URL", "https://api.openai.com/v1"),
+    "anthropic": ("ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "https://api.anthropic.com/v1"),
+    "groq": ("GROQ_API_KEY", "GROQ_BASE_URL", "https://api.groq.com/openai/v1"),
+    "gemini": ("GEMINI_API_KEY", "GEMINI_BASE_URL", "https://generativelanguage.googleapis.com/v1beta"),
+}
+
+
+class MockSettings(BaseModel):
+    mode: Literal["success", "timeout", "rate_limit", "failure", "bad_request"] = "success"
+    latency_ms: float = 0.0
+    latency_jitter_ms: float = 0.0
+    error_rate: float = Field(default=0.0, ge=0, le=1)  # random failures on top of `mode`
+    retry_after_s: float = 1.0
+    seed: int | None = None
+
+
+class Settings(BaseModel):
+    default_model: str = "mock-strong"
+    pricing_file: Path = Path("config/pricing.yaml")
+    provider_timeout_s: float = 30.0
+    log_level: str = "INFO"
+    mock: MockSettings = MockSettings()
+
+
+def load_settings(env: Mapping[str, str] | None = None) -> Settings:
+    env = os.environ if env is None else env
+    s = Settings()
+    s.default_model = env.get("DEFAULT_MODEL", s.default_model)
+    s.pricing_file = Path(env.get("PRICING_FILE", s.pricing_file))
+    s.provider_timeout_s = float(env.get("PROVIDER_TIMEOUT_S", s.provider_timeout_s))
+    s.log_level = env.get("LOG_LEVEL", s.log_level).upper()
+    s.mock = MockSettings(
+        mode=env.get("MOCK_MODE", "success"),  # type: ignore[arg-type]
+        latency_ms=float(env.get("MOCK_LATENCY_MS", 0)),
+        latency_jitter_ms=float(env.get("MOCK_LATENCY_JITTER_MS", 0)),
+        error_rate=float(env.get("MOCK_ERROR_RATE", 0)),
+        seed=int(env["MOCK_SEED"]) if env.get("MOCK_SEED") else None,
+    )
+    return s
+
+
+class ModelInfo(BaseModel):
+    provider: str
+    input_per_1m: float
+    output_per_1m: float
+    simulated: bool = False
+
+
+class Pricing(BaseModel):
+    snapshot_date: str
+    models: dict[str, ModelInfo]
+
+
+def load_pricing(path: Path) -> Pricing:
+    return Pricing.model_validate(yaml.safe_load(Path(path).read_text(encoding="utf-8")))
+
+
+class _JsonFormatter(logging.Formatter):
+    """One JSON object per line. Callers pass structured data via `extra={"fields": {...}}`."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        out = {"ts": self.formatTime(record), "level": record.levelname, "event": record.getMessage()}
+        out.update(getattr(record, "fields", {}))
+        return json.dumps(out)
+
+
+def setup_logging(level: str = "INFO") -> None:
+    handler = logging.StreamHandler()
+    handler.setFormatter(_JsonFormatter())
+    root = logging.getLogger("gateway")
+    root.handlers = [handler]
+    root.setLevel(level)
+    root.propagate = False

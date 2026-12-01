@@ -1,46 +1,68 @@
-# LLM Gateway
+# Intelligent LLM Gateway
 
-OpenAI-compatible gateway over **Groq** (primary), **Google AI Studio Gemini** (secondary) and a **mock** provider.
+OpenAI-compatible gateway in front of multiple LLM providers, built in seven phases.
+The full README (architecture, results, interview notes) is written in Phase 7.
 
-## Setup
+**Status: Phase 1 complete** — basic proxy, providers, cost tracking, logging, `/metrics`, Docker.
+Caching, routing, evaluation, reliability and Grafana come in later phases.
+
+## Run locally
 
 ```powershell
-pip install -e ".[dev]"
-copy .env.example .env     # then put GROQ_API_KEY / GEMINI_API_KEY in .env (git-ignored)
-uvicorn gateway.app:create_app --factory --reload
+python -m venv .venv; .venv\Scripts\activate
+pip install -r requirements.txt
+copy .env.example .env          # add keys for the providers you want; leave the rest empty
+uvicorn app.main:create_app --factory --reload
 ```
 
-Local dev without spending quota: `GATEWAY_PROVIDERS=mock` (optionally `MOCK_MODE=rate_limit|timeout|failure|bad_request`, `MOCK_LATENCY_MS=100`).
+Docs: http://localhost:8000/docs · Metrics: http://localhost:8000/metrics
 
-## Choosing provider and model (no code changes)
+## Run with Docker
 
-- Order / fallbacks: `routing.order` in `config.yaml` or `GATEWAY_PROVIDERS=gemini,groq`.
-- Models: `GROQ_MODEL`, `GEMINI_MODEL` or `config.yaml`.
-- Per request: `model: "default"` → configured order; `"gemini/gemini-2.5-flash"` → pinned to that provider, no fallback; any other name → used on the primary provider, fallbacks use their own defaults.
+```powershell
+docker compose up --build        # app on :8000, Redis Stack (unused until Phase 2)
+docker compose logs -f app       # structured JSON logs
+docker compose ps                # container health
+docker compose restart app
+docker compose down              # stop; add -v to also delete Redis data
+```
 
-## Endpoints
+## Providers and models
 
-`POST /v1/chat/completions` · `GET /v1/models` · `GET /health` · `GET /health/providers[?refresh=true]` · `GET /metrics`
+| Provider | Env var | Notes |
+|---|---|---|
+| `mock` | – | always on; simulated latency/usage/cost/errors |
+| `openai` | `OPENAI_API_KEY` | |
+| `anthropic` | `ANTHROPIC_API_KEY` | `max_tokens` defaults to 1024 (required by the API); temperature > 1 rejected |
+| `groq` | `GROQ_API_KEY` | reuses the OpenAI adapter (OpenAI-compatible API) |
+| `gemini` | `GEMINI_API_KEY` | separate adapter for `generateContent` |
 
-Responses are OpenAI-shaped plus a `gateway` block (provider, model, latency, estimated cost, attempts, fallback_used).
+Models are the entries of `config/pricing.yaml` (each maps to one provider and has a price).
+`DEFAULT_MODEL` is used when a request omits `model`. Pricing values are **unverified estimates**;
+check them against provider pricing pages. Mock-model costs are flagged simulated.
 
-## Behaviour
+## API
 
-- Providers are called **one at a time**; the next is tried only after a *retryable* failure (429, 408, 5xx, timeout, connection error, malformed response).
-- 400/401/403/404/422 and Gemini prompt blocks are **never retried or failed over**.
-- 429 / `Retry-After` (header, or Gemini's `retryDelay`) puts that provider in cooldown. If every provider is cooling down, the gateway sleeps only when the wait ≤ `max_retry_wait_s`; otherwise it returns 429/502/504/503 with a `Retry-After` header.
-- Not supported yet: streaming, tool calls, multimodal input.
-- Pricing in `config.yaml` is an estimate; verify against current provider pricing.
+```powershell
+curl http://localhost:8000/v1/chat/completions -H "Content-Type: application/json" -H "X-Team-Id: team-a" `
+  -d '{"model":"mock-cheap","messages":[{"role":"user","content":"What is the capital of France?"}]}'
+```
+
+Response headers: `X-Cache` (always `MISS` until Phase 2), `X-Model-Used`, `X-Estimated-Cost-USD`,
+`X-Cost-Type` (`simulated` | `estimated`). Unsupported parameters (e.g. `tools`, `stream=true`)
+return HTTP 400 instead of being ignored. Other endpoints: `/health`, `/health/providers`, `/v1/models`, `/metrics`.
+
+Provider errors map to: 429 (rate limit, with `Retry-After`), 504 (timeout), 502 (unavailable / bad
+upstream response / upstream auth), 400 (provider rejected request), 503 (provider not configured).
 
 ## Tests
 
 ```powershell
 python -m pytest
 ```
-Tests use `httpx.MockTransport` and the mock provider; no real API calls are made.
+No real API calls are made (httpx `MockTransport` + the mock provider).
 
-## Bulk evaluation (mock only)
+## Phase 1 limitations (by design)
 
-```powershell
-python scripts/bulk_eval.py --n 500 --primary-error-rate 0.3
-```
+No retries/fallback (Phase 5), caching (Phase 2), routing/`X-Model-Override` (Phase 3), rate limits and budgets (Phase 5),
+streaming and tool calls (rejected with 400), or multimodal message content.
