@@ -127,6 +127,10 @@ tier, the router degrades to the other tier and records that in the reason. Poli
 (`routing_decision`, with reasons, never the prompt) and counted in `gateway_routing_decisions_total`.
 The cache is checked *before* routing and keyed by what the client asked for (`auto` / a model), so hits skip classification.
 
+**Provider-side restrictions:** if your provider account only allows certain models (e.g. a Groq organisation allow-list), copy `config/routing.yaml` to
+`config/routing.local.yaml` (git-ignored), list the permitted models under `default.allowed_models`, and set `ROUTING_CONFIG=config/routing.local.yaml` in `.env`
+(works for local runs and Docker). Auto-routing then only picks listed models, and naming another model returns `403 model_not_allowed` from the gateway.
+
 Classifiers (`classifier:` in routing.yaml or `ROUTING_CLASSIFIER`):
 - `rules` (default): additive score from length, coding/reasoning keywords, multi-step cues, simple-question form.
 - `ml`: TF-IDF (1-2 grams) + Logistic Regression, `router/artifacts/router.joblib`. If the artifact is missing the gateway logs an
