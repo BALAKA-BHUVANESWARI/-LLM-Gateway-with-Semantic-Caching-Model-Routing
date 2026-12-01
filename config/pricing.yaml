@@ -2,13 +2,14 @@
 # NOT verified against live provider pages: check them before trusting any cost figure,
 # and edit this file when prices change. `simulated: true` marks fake mock-provider costs
 # that never correspond to real billing.
+# `tier` (cheap | strong) is the capability class used by model routing; it is a judgement call, edit freely.
 snapshot_date: "2026-12-01"
 models:
-  gpt-4o-mini:         {provider: openai,    input_per_1m: 0.15, output_per_1m: 0.60}
-  gpt-4o:              {provider: openai,    input_per_1m: 2.50, output_per_1m: 10.00}
-  claude-haiku-4-5:    {provider: anthropic, input_per_1m: 1.00, output_per_1m: 5.00}
-  claude-sonnet-4-5:   {provider: anthropic, input_per_1m: 3.00, output_per_1m: 15.00}
-  llama-3.3-70b-versatile: {provider: groq,  input_per_1m: 0.59, output_per_1m: 0.79}
-  gemini-2.5-flash:    {provider: gemini,    input_per_1m: 0.30, output_per_1m: 2.50}
-  mock-cheap:          {provider: mock,      input_per_1m: 0.15, output_per_1m: 0.60, simulated: true}
-  mock-strong:         {provider: mock,      input_per_1m: 2.50, output_per_1m: 10.00, simulated: true}
+  gpt-4o-mini:         {tier: cheap, provider: openai,    input_per_1m: 0.15, output_per_1m: 0.60}
+  gpt-4o:              {tier: strong, provider: openai,    input_per_1m: 2.50, output_per_1m: 10.00}
+  claude-haiku-4-5:    {tier: cheap, provider: anthropic, input_per_1m: 1.00, output_per_1m: 5.00}
+  claude-sonnet-4-5:   {tier: strong, provider: anthropic, input_per_1m: 3.00, output_per_1m: 15.00}
+  llama-3.3-70b-versatile: {tier: cheap, provider: groq,  input_per_1m: 0.59, output_per_1m: 0.79}
+  gemini-2.5-flash:    {tier: cheap, provider: gemini,    input_per_1m: 0.30, output_per_1m: 2.50}
+  mock-cheap:          {tier: cheap, provider: mock,      input_per_1m: 0.15, output_per_1m: 0.60, simulated: true}
+  mock-strong:         {tier: strong, provider: mock,      input_per_1m: 2.50, output_per_1m: 10.00, simulated: true}

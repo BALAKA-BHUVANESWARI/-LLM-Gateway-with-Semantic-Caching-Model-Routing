@@ -39,14 +39,17 @@ async def chat_completions(
     response: Response,
     x_team_id: str | None = Header(default=None),
     x_cache_bypass: str | None = Header(default=None),
+    x_model_override: str | None = Header(default=None),
 ):
     team_id = validate_team_id(x_team_id)
     bypass = parse_bypass(x_cache_bypass)
-    result = await request.app.state.gateway.chat(body, team_id, bypass_cache=bypass)
+    result = await request.app.state.gateway.chat(body, team_id, bypass_cache=bypass,
+                                                   model_override=(x_model_override or "").strip() or None)
     response.headers["X-Cache"] = result.cache
     if result.cache == "HIT-SEMANTIC" and result.similarity is not None:
         response.headers["X-Cache-Similarity"] = f"{result.similarity:.4f}"
     response.headers["X-Model-Used"] = result.model
+    response.headers["X-Routing-Decision"] = result.routing
     response.headers["X-Estimated-Cost-USD"] = f"{result.cost.total_usd:.8f}"
     response.headers["X-Cost-Type"] = "simulated" if result.cost.simulated else "estimated"
     return result.response

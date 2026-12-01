@@ -19,6 +19,7 @@ from ..cache.policy import check_eligibility
 from ..cache.store import CacheService, Lookup
 from ..config import PROVIDER_ENDPOINTS
 from ..providers import LLMProvider
+from ..routing.router import AUTO_ALIASES, ModelRouter, RoutingDecision
 from ..schemas.chat import ChatCompletionRequest, ChatCompletionResponse, Choice, ResponseMessage, Usage
 from .cost import Cost, calculate_cost
 
@@ -33,6 +34,7 @@ class GatewayResult:
     cost: Cost                 # what THIS request cost (zero on a cache hit)
     latency_ms: float
     cache: str = "MISS"        # MISS | HIT-EXACT | HIT-SEMANTIC
+    routing: str = "n/a"       # classifier:complexity:source, or "cache"
     similarity: float | None = None
     saved_usd: float = 0.0
 
@@ -52,35 +54,43 @@ def _to_gateway_error(exc: ProviderError) -> GatewayError:
 class GatewayService:
     def __init__(
         self, settings: Settings, pricing: Pricing, providers: dict[str, LLMProvider],
-        cache: CacheService | None = None,
+        cache: CacheService | None = None, router: ModelRouter | None = None,
     ) -> None:
         self.settings = settings
         self.pricing = pricing
         self.providers = providers
         self.cache = cache
+        self.router = router
 
-    def resolve_model(self, requested: str | None) -> str:
-        model = requested if requested and requested != "default" else self.settings.default_model
-        if model not in self.pricing.models:
-            raise GatewayError(
-                400, "model_not_found",
-                f"Model '{model}' is not configured. Available: {sorted(self.pricing.models)}",
-                error_type="invalid_request_error",
-            )
-        return model
+    def _explicit_model(self, request: ChatCompletionRequest, override: str | None) -> tuple[str, str] | None:
+        """(model, source) when the client chose a model; None when routing should decide."""
+        if override:
+            return override, "override"
+        requested = (request.model or "").strip()
+        if requested.lower() not in AUTO_ALIASES:
+            return requested, "request"
+        if self.router is None:  # routing disabled: fixed default model
+            return self.settings.default_model, "request"
+        return None
 
     async def chat(
-        self, request: ChatCompletionRequest, team_id: str, bypass_cache: bool = False
+        self, request: ChatCompletionRequest, team_id: str, bypass_cache: bool = False,
+        model_override: str | None = None,
     ) -> GatewayResult:
-        model = self.resolve_model(request.model)
-        info = self.pricing.models[model]
-        provider = self.providers.get(info.provider)
-        if provider is None:
-            key_var = PROVIDER_ENDPOINTS[info.provider][0]
-            raise GatewayError(
-                503, "provider_not_configured",
-                f"Provider '{info.provider}' is not configured: set {key_var}",
-            )
+        explicit = self._explicit_model(request, model_override)
+        if explicit:
+            model, source = explicit
+            if self.router is not None:
+                self.router.check_allowed(model, team_id)
+            elif model not in self.pricing.models:
+                raise GatewayError(
+                    400, "model_not_found",
+                    f"Model '{model}' is not configured. Available: {sorted(self.pricing.models)}",
+                    error_type="invalid_request_error",
+                )
+        # The cache is keyed by what the client asked for ("auto" or a model), not by the model routing
+        # picks, so a hit also skips classification. Each entry remembers the model that answered.
+        cache_model_key = explicit[0] if explicit else "auto"
 
         lookup: Lookup | None = None
         if self.cache is None or bypass_cache:
@@ -92,12 +102,36 @@ class GatewayService:
                 metrics.CACHE_RESULTS.labels("ineligible").inc()
                 metrics.CACHE_INELIGIBLE.labels(elig.reason).inc()
             else:
-                lookup = await self.cache.lookup(request, team_id, model, elig)
+                lookup = await self.cache.lookup(request, team_id, cache_model_key, elig)
                 for layer, secs in lookup.layer_latency_s.items():
                     metrics.CACHE_LATENCY.labels(layer).observe(secs)
                 if lookup.entry is not None:
                     return self._serve_hit(lookup, team_id)
                 metrics.CACHE_RESULTS.labels("miss").inc()
+
+        if explicit:
+            decision = (self.router.explicit(model, source) if self.router
+                        else RoutingDecision(model, source, "none", "n/a", self.pricing.models[model].tier, "routing disabled"))
+        else:
+            decision = self.router.route(request, team_id)
+            metrics.CLASSIFIER_LATENCY.labels(decision.classifier).observe(decision.classify_ms / 1000)
+        model = decision.model
+        info = self.pricing.models[model]
+        metrics.ROUTING_DECISIONS.labels(decision.source, decision.classifier, decision.complexity, decision.tier).inc()
+        log.info(
+            "routing_decision",
+            extra={"fields": {"team": team_id, "model": model, "provider": info.provider, "source": decision.source,
+                              "classifier": decision.classifier, "complexity": decision.complexity,
+                              "tier": decision.tier, "reason": decision.reason,
+                              "classify_ms": round(decision.classify_ms, 3)}},
+        )
+        provider = self.providers.get(info.provider)
+        if provider is None:
+            key_var = PROVIDER_ENDPOINTS[info.provider][0]
+            raise GatewayError(
+                503, "provider_not_configured",
+                f"Provider '{info.provider}' is not configured: set {key_var}",
+            )
 
         start = time.perf_counter()
         try:
@@ -115,6 +149,8 @@ class GatewayService:
             raise _to_gateway_error(exc) from None
         latency_ms = (time.perf_counter() - start) * 1000
 
+        if self.router is not None:
+            self.router.record_latency(model, latency_ms)
         cost = calculate_cost(info, completion.prompt_tokens, completion.completion_tokens)
         metrics.REQUESTS.labels(info.provider, model, "success").inc()
         metrics.LLM_LATENCY.labels(info.provider, model).observe(latency_ms / 1000)
@@ -151,7 +187,7 @@ class GatewayService:
                 total_tokens=completion.prompt_tokens + completion.completion_tokens,
             ),
         )
-        return GatewayResult(response, info.provider, model, cost, latency_ms)
+        return GatewayResult(response, info.provider, model, cost, latency_ms, routing=decision.label)
 
     def _serve_hit(self, lookup: Lookup, team_id: str) -> GatewayResult:
         e = lookup.entry
@@ -180,5 +216,5 @@ class GatewayService:
         )
         return GatewayResult(
             response, e.provider, e.model, Cost(0.0, 0.0, 0.0, e.cost_simulated), latency_ms,
-            cache=f"HIT-{kind.upper()}", similarity=lookup.similarity, saved_usd=e.cost_usd,
+            cache=f"HIT-{kind.upper()}", routing="cache", similarity=lookup.similarity, saved_usd=e.cost_usd,
         )

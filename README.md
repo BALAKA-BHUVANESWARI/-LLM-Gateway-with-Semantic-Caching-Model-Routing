@@ -49,7 +49,7 @@ curl http://localhost:8000/v1/chat/completions -H "Content-Type: application/jso
 ```
 
 Response headers: `X-Cache` (`HIT-EXACT` | `HIT-SEMANTIC` | `MISS`), `X-Cache-Similarity` (semantic hits), `X-Model-Used`, `X-Estimated-Cost-USD`,
-`X-Cost-Type` (`simulated` | `estimated`). Unsupported parameters (e.g. `tools`, `stream=true`)
+`X-Routing-Decision` (`classifier:complexity:source`, or `cache`), `X-Cost-Type` (`simulated` | `estimated`). Unsupported parameters (e.g. `tools`, `stream=true`)
 return HTTP 400 instead of being ignored. Other endpoints: `/health`, `/health/providers`, `/v1/models`, `/metrics`.
 
 Provider errors map to: 429 (rate limit, with `Retry-After`), 504 (timeout), 502 (unavailable / bad
@@ -78,6 +78,40 @@ paraphrase ("What is a Python list?" vs "Explain Python lists") scored ~0.89 and
 scored ~0.64. Phase 4 measures hit-rate vs false-hit-rate across thresholds. Lexical guards do not catch every wrong
 match (e.g. "France" vs "Germany" differ by one word); that is exactly what the threshold sweep must quantify.
 
+## Model routing (Phase 3)
+
+A request with no `model`, `"auto"` or `"default"` is **routed**: the last user message is classified `easy`/`hard`,
+easy -> a `cheap`-tier model, hard -> a `strong`-tier model (tiers are set per model in `config/pricing.yaml`).
+A model named in the body is honored; `X-Model-Override: <model>` wins over everything. Both are checked against the
+team's `allowed_models` (403 if forbidden, 400 if unknown).
+
+Within a tier the router picks among models whose provider is configured and which the team may use, ordered by
+`objective`: `cost` (blended list price) or `latency` (running average of *measured* provider latency; cost until measured).
+Mock models take part in auto-routing only when no real provider is configured. If a team's allow-list lacks the wanted
+tier, the router degrades to the other tier and records that in the reason. Policies live in `config/routing.yaml`
+(`default:` plus per-team `teams:`: `allowed_models`, `objective`, `forced_tier`). Every decision is logged
+(`routing_decision`, with reasons, never the prompt) and counted in `gateway_routing_decisions_total`.
+The cache is checked *before* routing and keyed by what the client asked for (`auto` / a model), so hits skip classification.
+
+Classifiers (`classifier:` in routing.yaml or `ROUTING_CLASSIFIER`):
+- `rules` (default): additive score from length, coding/reasoning keywords, multi-step cues, simple-question form.
+- `ml`: TF-IDF (1-2 grams) + Logistic Regression, `router/artifacts/router.joblib`. If the artifact is missing the gateway logs an
+  error and uses rules. `ml_min_confidence` can send low-confidence predictions back to the rules.
+
+Train / evaluate / label:
+```powershell
+python -m router.train                                  # writes router/artifacts/{router.joblib,metrics.json,report.md}
+python -m router.label_data suggest --input new.txt     # pre-label with the rules (reviewed=false)
+python -m router.label_data review                      # accept / correct labels interactively
+python -m router.label_data stats
+python -m router.train --reviewed-only                  # train only on human-reviewed rows
+```
+
+**Measured result (router/artifacts/report.md, seed 42, 43 held-out queries):** rules accuracy 0.837 / hard-recall 0.667;
+ML accuracy 0.954 / hard-recall 0.952. 5-fold CV over all 211 rows: rules 0.829, ML 0.948. **Read with caution:** the 211 queries
+are assistant-written and **none are human-reviewed yet**, so ML may be learning the authoring style; the rules were not tuned on
+this data. The default stays `rules` until labels are reviewed and Phase 4 measures cost/latency/quality on a public dataset.
+
 ## Tests
 
 Cache tests need Redis Stack: `docker compose up -d redis` (they skip automatically if it is unreachable).
@@ -89,5 +123,5 @@ No real API calls are made (httpx `MockTransport` + the mock provider).
 
 ## Phase 1 limitations (by design)
 
-No retries/fallback (Phase 5), routing/`X-Model-Override` (Phase 3), rate limits and budgets (Phase 5),
+No retries/fallback (Phase 5), rate limits and budgets (Phase 5),
 streaming and tool calls (rejected with 400), or multimodal message content.

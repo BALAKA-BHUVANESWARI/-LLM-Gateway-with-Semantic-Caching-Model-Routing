@@ -1,0 +1,19 @@
+# Routing policy. Applies to requests with no model / "default" / "auto".
+# A model named in the request body, or in X-Model-Override, bypasses classification
+# (but must still be allowed for the team).
+classifier: rules          # rules | ml   (ml needs router/artifacts/router.joblib: python -m router.train)
+ml_model_path: router/artifacts/router.joblib
+ml_min_confidence: 0.0     # ml predictions below this confidence fall back to the rules (0 = never)
+
+default:
+  objective: cost          # cost | latency (latency uses measured averages; falls back to cost until measured)
+  allowed_models: null     # null = every model in config/pricing.yaml
+  forced_tier: null        # cheap | strong | null
+
+# Per-team overrides; any field left out inherits from `default`.
+teams: {}
+#  research:
+#    forced_tier: strong
+#  support-bot:
+#    allowed_models: [gpt-4o-mini, claude-haiku-4-5]
+#    objective: latency

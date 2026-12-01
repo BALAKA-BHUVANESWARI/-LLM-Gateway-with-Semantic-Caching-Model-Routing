@@ -10,5 +10,7 @@ redis==8.2.0
 sentence-transformers==6.3.0
 torch==2.15.0          # Docker installs the CPU-only build (see Dockerfile)
 numpy==2.3.1
+scikit-learn==1.7.1
+joblib==1.5.1
 pytest==9.2.0
 pytest-asyncio==1.5.0
