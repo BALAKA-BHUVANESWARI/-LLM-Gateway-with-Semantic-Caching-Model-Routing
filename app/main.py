@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import time
 from contextlib import asynccontextmanager
 from typing import Mapping
 
@@ -17,6 +18,7 @@ import redis.asyncio as aioredis
 
 from .cache.embeddings import SentenceTransformerEmbedder
 from .cache.store import CacheService
+from . import metrics
 from .config import Pricing, Settings, load_limits, load_pricing, load_routing, load_settings, setup_logging
 from .services.limits import LimitService
 from .services.reliability import Reliability
@@ -98,6 +100,24 @@ def create_app(
     app.state.gateway = GatewayService(settings, pricing, providers, cache, router, reliability, limits)
     app.include_router(chat.router)
     app.include_router(system.router)
+
+    if metrics.load_eval_gauges(settings.eval_summary):
+        logging.getLogger("gateway").info("loaded last evaluation summary into eval gauges")
+
+    @app.middleware("http")
+    async def http_metrics(request: Request, call_next):
+        start = time.perf_counter()
+        status = 500
+        try:
+            response = await call_next(request)
+            status = response.status_code
+            return response
+        finally:
+            route = request.scope.get("route")
+            path = route.path if route is not None else "unmatched"   # route TEMPLATE: bounded label cardinality
+            if path != "/metrics":
+                metrics.HTTP_REQUESTS.labels(path, str(status)).inc()
+                metrics.HTTP_LATENCY.labels(path).observe(time.perf_counter() - start)
 
     @app.exception_handler(GatewayError)
     async def _gateway_error(_: Request, exc: GatewayError):

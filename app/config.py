@@ -93,6 +93,7 @@ class Settings(BaseModel):
     cache: CacheSettings = CacheSettings()
     routing_enabled: bool = True
     limits_enabled: bool = True
+    eval_summary: Path = Path("eval/reports/threshold_0.96/summary.json")  # the run at the current default threshold
     limits_config: Path = Path("config/limits.yaml")
     reliability: ReliabilitySettings = ReliabilitySettings()
     debug_headers: bool = False  # EVAL_DEBUG_HEADERS: expose X-Cache-Source-Id (evaluation only)
@@ -116,6 +117,7 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
     s.routing_enabled = env.get("ROUTING_ENABLED", "true").lower() in ("1", "true", "yes")
     s.debug_headers = env.get("EVAL_DEBUG_HEADERS", "false").lower() in ("1", "true", "yes")
     s.limits_enabled = env.get("LIMITS_ENABLED", "true").lower() in ("1", "true", "yes")
+    s.eval_summary = Path(env.get("EVAL_SUMMARY_PATH", s.eval_summary))
     s.limits_config = Path(env.get("LIMITS_CONFIG", s.limits_config))
     rel = s.reliability
     rel.max_attempts = int(env.get("RETRY_MAX_ATTEMPTS", rel.max_attempts))

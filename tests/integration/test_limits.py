@@ -107,6 +107,9 @@ async def test_budget_enforced_and_settled_to_actual_cost(make_service):
     with pytest.raises(GatewayError) as ei:
         await svc.reserve_budget("a", 0.20)                                 # 0.90 + 0.20 > 1.00
     assert ei.value.status_code == 402 and ei.value.code == "budget_exceeded"
+    from prometheus_client import REGISTRY
+    ratio = REGISTRY.get_sample_value("gateway_team_budget_used_ratio", {"team": "other"})
+    assert ratio == pytest.approx(0.9, abs=0.01)                      # a rejected team shows its true usage on the dashboard
 
 
 async def test_released_reservation_costs_nothing(make_service):
