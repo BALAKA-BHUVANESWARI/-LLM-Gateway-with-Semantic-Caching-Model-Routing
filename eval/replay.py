@@ -95,6 +95,8 @@ def build_app(mode: str, cfg: RunConfig):
         "CACHE_PREFIX": prefix, "SEMANTIC_THRESHOLD": str(cfg.threshold), "REDIS_URL": cfg.redis_url,
         "LOG_LEVEL": "WARNING", "LIMITS_ENABLED": "false", **cfg.extra_env,
     }
+    if os.environ.get("ROUTING_CONFIG"):   # honour a personal allow-list (e.g. provider-side model restrictions)
+        env.setdefault("ROUTING_CONFIG", os.environ["ROUTING_CONFIG"])
     settings = load_settings(env)
     if cfg.provider == "mock":
         settings.mock.latency_ms_by_model = dict(cfg.mock_latency_ms)
