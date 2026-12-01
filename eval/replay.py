@@ -33,7 +33,7 @@ MODES = {  # mode -> (routing enabled, cache enabled)
     "router_only": (True, False),
     "cache_router": (True, True),
 }
-MAX_RETRIES_429 = 5
+MAX_RETRIES_429 = 8
 
 
 @dataclass
@@ -119,7 +119,10 @@ async def _send(client: httpx.AsyncClient, item: dict, cfg: RunConfig):
         latency_ms = (time.perf_counter() - t0) * 1000
         if r.status_code in (429, 503) and "retry-after" in r.headers and retries < MAX_RETRIES_429 and cfg.provider == "real":
             retries += 1                                            # client-side wait; excluded from latency
-            await asyncio.sleep(min(float(r.headers.get("retry-after", 2)), 60))
+            wait = min(float(r.headers.get("retry-after", 2)), 900)
+            if wait > 120:                                          # a long wait usually means a DAILY limit: say so, do not poll silently
+                print(f"  provider asks to wait {wait / 60:.1f} min (likely a daily token/request limit); waiting...", flush=True)
+            await asyncio.sleep(wait)
             continue
         return r, latency_ms, retries
 
