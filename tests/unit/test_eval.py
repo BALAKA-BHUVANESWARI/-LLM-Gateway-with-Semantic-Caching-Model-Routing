@@ -317,3 +317,50 @@ def test_replay_passes_provider_timeout_from_the_environment(monkeypatch):
     monkeypatch.setenv("PROVIDER_TIMEOUT_S", "77")
     app, _, _ = build_app("baseline", RunConfig())
     assert app.state.gateway.settings.provider_timeout_s == 77.0
+
+
+# ---------------------------------------------------------------- pre-flight check before expensive real runs
+class ProbeProvider:
+    def __init__(self, outcome):
+        self.outcome, self.calls = outcome, 0
+
+    async def complete(self, request, model):
+        self.calls += 1
+        if isinstance(self.outcome, Exception):
+            raise self.outcome
+        return Completion("ok", "stop", 5, 1)
+
+
+def _pricing():
+    from app.config import load_pricing
+    return load_pricing("config/pricing.yaml")
+
+
+def test_preflight_aborts_on_a_long_daily_limit_with_the_providers_message():
+    from app.errors import ProviderError
+    from eval.benchmark import preflight
+    exc = ProviderError("groq", "Rate limit reached ... on tokens per day (TPD): Limit 200000, Used 199660", kind="rate_limit",
+                        status_code=429, retry_after=230.0, retryable=True)
+    with pytest.raises(SystemExit) as ei:
+        asyncio.run(preflight(["openai/gpt-oss-120b"], 800, _pricing(), {"groq": ProbeProvider(exc)}))
+    msg = str(ei.value)
+    assert "PRE-FLIGHT FAILED" in msg and "tokens per day" in msg and "3.8 minutes" in msg and "--skip-preflight" in msg
+
+
+def test_preflight_passes_on_short_rate_limits_and_probes_each_model_once():
+    from app.errors import ProviderError
+    from eval.benchmark import preflight
+    ok, short = ProbeProvider(None), ProbeProvider(ProviderError("groq", "slow", kind="rate_limit", retry_after=5.0, retryable=True))
+    asyncio.run(preflight(["gemini-3.5-flash-lite", "gemini-3.5-flash-lite"], 800, _pricing(), {"gemini": ok}))
+    asyncio.run(preflight(["openai/gpt-oss-120b"], 800, _pricing(), {"groq": short}))     # a 5 s limit is normal: the run retries it
+    assert ok.calls == 1 and short.calls == 1
+
+
+def test_preflight_fails_fast_on_auth_and_missing_provider():
+    from app.errors import ProviderError
+    from eval.benchmark import preflight
+    auth = ProviderError("groq", "forbidden", kind="auth", status_code=403)
+    with pytest.raises(SystemExit, match="auth"):
+        asyncio.run(preflight(["openai/gpt-oss-120b"], 800, _pricing(), {"groq": ProbeProvider(auth)}))
+    with pytest.raises(SystemExit, match="not configured"):
+        asyncio.run(preflight(["openai/gpt-oss-120b"], 800, _pricing(), {}))

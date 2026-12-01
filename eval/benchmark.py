@@ -95,6 +95,35 @@ def load_raw(raw_dir: Path, mode: str, phases: tuple[str, ...]) -> dict[str, lis
     return {p: [Record(**json.loads(l)) for l in f.read_text(encoding="utf-8").splitlines() if l.strip()] for p, f in files.items()}
 
 
+async def preflight(models: list[str], max_tokens: int, pricing, providers: dict | None = None) -> None:
+    """Before spending hours on a real run, send one small request of the real size to every model that will be used.
+    Aborts with the provider's own message if it is refusing requests for a long time (typically a DAILY token limit:
+    the run would otherwise crawl for hours and produce mostly failures)."""
+    from app.config import load_settings
+    from app.errors import ProviderError
+    from app.providers import build_providers
+    from app.schemas.chat import ChatCompletionRequest
+
+    providers = providers if providers is not None else build_providers(load_settings({}), {**os.environ})
+    req = ChatCompletionRequest(messages=[{"role": "user", "content": "hi"}], max_tokens=max_tokens, temperature=0)
+    for model in dict.fromkeys(models):
+        prov = providers.get(pricing.models[model].provider)
+        if prov is None:
+            raise SystemExit(f"{model}: provider is not configured (API key missing in .env)")
+        try:
+            await prov.complete(req, model)
+        except ProviderError as exc:
+            if exc.kind == "rate_limit" and (exc.retry_after or 0) > 120:
+                raise SystemExit(
+                    f"\nPRE-FLIGHT FAILED for {model}:\n  {exc.message}\n\n"
+                    f"The provider will not accept requests of this size for another {exc.retry_after / 60:.1f} minutes "
+                    "(usually a DAILY token limit). A real run needs many thousands of tokens, so it would crawl for hours and mostly fail.\n"
+                    "Wait, use a plan with higher limits, or run a smaller test. (--skip-preflight overrides this check.)")
+            if exc.kind in ("auth", "model_unavailable", "bad_request"):
+                raise SystemExit(f"\nPRE-FLIGHT FAILED for {model}: {exc.kind} (HTTP {exc.status_code}): {exc.message}")
+            # other errors (short rate limits, transient 5xx) are normal: the run itself retries them
+
+
 def savings_pct(baseline_cost: float, cost: float) -> float | None:
     return None if baseline_cost <= 0 else 100 * (baseline_cost - cost) / baseline_cost
 
@@ -422,6 +451,7 @@ def main() -> None:
     ap.add_argument("--seed", type=int, default=7)
     ap.add_argument("--sweep-pairs", type=int, default=1000, help="pairs per class (duplicate / non-duplicate)")
     ap.add_argument("--skip-sweep", action="store_true")
+    ap.add_argument("--skip-preflight", action="store_true", help="do not probe the real models before starting")
     ap.add_argument("--subset", type=int, default=0, help="use N random first-appearance requests + their repeat/paraphrase followers")
     ap.add_argument("--reuse-raw", action="store_true", help="reuse saved raw results in --out-dir instead of re-running modes (same workload/flags!)")
     ap.add_argument("--mock-cheap-ms", type=float, default=50.0)
@@ -443,6 +473,10 @@ def main() -> None:
     if not Path(args.workload).exists():
         raise SystemExit("workload missing: run `python -m eval.build_dataset`")
 
+    if args.provider == "real" and not args.skip_preflight:
+        strong = args.strong_model or "openai/gpt-oss-120b"
+        print(f"pre-flight: probing {strong}" + (f" and {args.judge_model}" if args.judge_model else "") + " ...", flush=True)
+        asyncio.run(preflight([strong] + ([args.judge_model] if args.judge_model else []), args.max_tokens, load_pricing("config/pricing.yaml")))
     summary = asyncio.run(evaluate(args))
     REPORT_DIR.mkdir(parents=True, exist_ok=True)
     (REPORT_DIR / "summary.json").write_text(json.dumps(summary, indent=2, default=str), encoding="utf-8")
