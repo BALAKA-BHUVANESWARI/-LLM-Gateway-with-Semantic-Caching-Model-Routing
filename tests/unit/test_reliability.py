@@ -163,3 +163,34 @@ async def test_breakers_are_per_provider():
     with pytest.raises(ProviderError):
         await rel.call(Scripted([err("timeout")], name="a"), REQ, "m")
     assert not rel.available("a") and rel.available("b")
+
+
+def unavailable():
+    return ProviderError("p", "model gone", kind="model_unavailable", retryable=False, status_code=404)
+
+
+async def test_model_unavailable_is_not_retried_but_allows_fallback():
+    rel, clock = make()
+    p = Scripted([unavailable(), OK])
+    with pytest.raises(ProviderError):
+        await rel.call(p, REQ, "m")
+    assert p.calls == 1 and clock.slept == []                          # retrying the same dead model is pointless
+    assert not rel.is_retryable(unavailable()) and rel.can_fall_back(unavailable())
+    assert rel.breaker("p").state == "closed" and rel.breaker("p").failures == 0   # the provider itself is healthy
+    assert not rel.can_fall_back(err("bad_request")) and not rel.can_fall_back(err("auth"))
+
+
+async def test_unavailable_models_are_remembered_then_forgiven():
+    rel, clock = make()
+    assert rel.model_available("m")
+    rel.mark_model_unavailable("m", for_s=600)
+    assert not rel.model_available("m") and rel.model_available("other")
+    clock.t += 601
+    assert rel.model_available("m")                                    # provider may re-enable models: we try again later
+
+
+def test_http_404_is_classified_as_model_unavailable():
+    from app.errors import error_from_http
+    e = error_from_http("gemini", 404, {}, '{"error":{"message":"model no longer available to new users"}}')
+    assert e.kind == "model_unavailable" and not e.retryable and e.status_code == 404
+    assert error_from_http("x", 400, {}, "").kind == "bad_request" and error_from_http("x", 401, {}, "").kind == "auth"

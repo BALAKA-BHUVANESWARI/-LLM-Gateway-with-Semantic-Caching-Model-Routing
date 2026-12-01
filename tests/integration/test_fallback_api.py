@@ -195,3 +195,36 @@ def test_http_recovers_after_transient_failure():
 
     r = post(client({"openai": http_provider(handler)}, RETRY_MAX_ATTEMPTS="3"), model="gpt-4o-mini")
     assert r.status_code == 200 and state["n"] == 2
+
+
+def gone(provider):
+    return ProviderError(provider, "model no longer available", kind="model_unavailable", status_code=404)
+
+
+def test_auto_routed_request_falls_back_when_the_model_is_unavailable_and_remembers_it():
+    openai, anthropic = Stub("openai", [gone("openai")]), Stub("anthropic")
+    c = client({"openai": openai, "anthropic": anthropic})
+    r = post(c)
+    assert r.status_code == 200 and r.headers["x-model-used"] == "claude-haiku-4-5" and r.headers["x-fallback-from"] == "gpt-4o-mini"
+    assert openai.calls == 1
+    r2 = post(c, "What does HTTP stand for?")                           # routing now skips the model that was refused
+    assert r2.headers["x-model-used"] == "claude-haiku-4-5" and "x-fallback-from" not in r2.headers
+    assert openai.calls == 1                                            # no second wasted call to the dead model
+
+
+def test_named_model_that_is_unavailable_gets_a_clear_502_not_a_400_or_a_swap():
+    anthropic = Stub("anthropic")
+    c = client({"openai": Stub("openai", [gone("openai")]), "anthropic": anthropic})
+    r = post(c, model="gpt-4o-mini")
+    assert r.status_code == 502 and r.json()["error"]["code"] == "model_unavailable"
+    assert "list_models" in r.json()["error"]["message"] and anthropic.calls == 0
+
+
+def test_real_provider_404_flows_through_as_model_unavailable_with_fallback():
+    def handler(req):
+        return httpx.Response(404, json={"error": {"message": "This model is no longer available to new users."}})
+
+    anthropic = Stub("anthropic")
+    c = client({"openai": http_provider(handler), "anthropic": anthropic}, RETRY_MAX_ATTEMPTS="3")
+    r = post(c)
+    assert r.status_code == 200 and r.headers["x-fallback-from"] == "gpt-4o-mini" and c.sleep.slept == []   # not retried

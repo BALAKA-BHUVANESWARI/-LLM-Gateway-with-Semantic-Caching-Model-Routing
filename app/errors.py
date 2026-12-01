@@ -14,6 +14,7 @@ UNAVAILABLE = "unavailable"
 INVALID_RESPONSE = "invalid_response"
 AUTH = "auth"
 BAD_REQUEST = "bad_request"
+MODEL_UNAVAILABLE = "model_unavailable"  # provider says the model does not exist / is closed to us
 CIRCUIT_OPEN = "circuit_open"  # raised locally when a provider's breaker is open
 
 
@@ -95,6 +96,8 @@ def error_from_http(
         return ProviderError(provider, message, kind=TIMEOUT, retryable=True, **common)
     if status >= 500:  # includes Anthropic's 529 "overloaded"
         return ProviderError(provider, message, kind=UNAVAILABLE, retryable=True, **common)
+    if status == 404:  # unknown or withdrawn model: not retryable, but another model may work
+        return ProviderError(provider, message, kind=MODEL_UNAVAILABLE, retryable=False, **common)
     if status in (401, 403):
         return ProviderError(provider, message, kind=AUTH, retryable=False, **common)
     return ProviderError(provider, message, kind=BAD_REQUEST, retryable=False, **common)

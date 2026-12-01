@@ -9,7 +9,7 @@ from typing import Awaitable, Callable
 
 from .. import metrics
 from ..config import ReliabilitySettings
-from ..errors import CIRCUIT_OPEN, ProviderError
+from ..errors import CIRCUIT_OPEN, MODEL_UNAVAILABLE, ProviderError
 from ..providers.base import Completion, LLMProvider
 from ..schemas.chat import ChatCompletionRequest
 
@@ -65,6 +65,7 @@ class Reliability:
         self.cfg, self.clock, self.sleep = cfg, clock, sleep
         self.rng = rng or random.Random()
         self.breakers: dict[str, CircuitBreaker] = {}
+        self._dead_models: dict[str, float] = {}   # model -> time until which routing avoids it
 
     def breaker(self, provider: str) -> CircuitBreaker:
         if provider not in self.breakers:
@@ -79,6 +80,17 @@ class Reliability:
         """Retry and fallback are allowed only for these error kinds (and a locally open circuit).
         Everything else (bad request, auth, ...) is returned to the caller: never retried, never failed over."""
         return exc.kind in self.cfg.retryable_kinds or exc.kind == CIRCUIT_OPEN
+
+    def can_fall_back(self, exc: ProviderError) -> bool:
+        """Fallback to another model is allowed for retryable failures AND for 'this model is unavailable'
+        (retrying the same model is pointless, but a different model may work). Never for bad requests or auth."""
+        return self.is_retryable(exc) or exc.kind == MODEL_UNAVAILABLE
+
+    def mark_model_unavailable(self, model: str, for_s: float = 600.0) -> None:
+        self._dead_models[model] = self.clock() + for_s
+
+    def model_available(self, model: str) -> bool:
+        return self._dead_models.get(model, 0.0) <= self.clock()
 
     def _set_state(self, provider: str, br: CircuitBreaker) -> None:
         metrics.CIRCUIT_STATE.labels(provider).set(STATE_VALUE[br.state])

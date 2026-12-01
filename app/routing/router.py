@@ -38,9 +38,10 @@ class ModelRouter:
     def __init__(
         self, cfg: RoutingConfig, pricing: Pricing, available_providers: set[str],
         ml: QueryClassifier | None = None, provider_ok: Callable[[str], bool] | None = None,
-        cross_tier_fallback: bool = False,
+        cross_tier_fallback: bool = False, model_ok: Callable[[str], bool] | None = None,
     ) -> None:
         self.provider_ok = provider_ok
+        self.model_ok = model_ok
         self.cross_tier_fallback = cross_tier_fallback
         self.cfg = cfg
         self.pricing = pricing
@@ -98,6 +99,8 @@ class ModelRouter:
         ]
         if self.provider_ok is not None:  # skip providers whose circuit is open (unless that leaves nothing)
             usable = [(n, i) for n, i in usable if self.provider_ok(i.provider)] or usable
+        if self.model_ok is not None:     # skip models the provider recently refused as unavailable
+            usable = [(n, i) for n, i in usable if self.model_ok(n)] or usable
         real = [(n, i) for n, i in usable if not i.simulated]
         # mock models only take part in auto-routing when no real provider can serve the team
         return real or usable

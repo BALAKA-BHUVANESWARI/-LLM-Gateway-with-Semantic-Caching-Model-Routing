@@ -17,6 +17,7 @@ from ..errors import (
     AUTH,
     BAD_REQUEST,
     CIRCUIT_OPEN,
+    MODEL_UNAVAILABLE,
     RATE_LIMIT,
     TIMEOUT,
     GatewayError,
@@ -58,6 +59,10 @@ def _to_gateway_error(exc: ProviderError) -> GatewayError:
         return GatewayError(504, "provider_timeout", exc.message)
     if exc.kind == CIRCUIT_OPEN:
         return GatewayError(503, "provider_circuit_open", exc.message, retry_after=exc.retry_after)
+    if exc.kind == MODEL_UNAVAILABLE:  # our configuration is stale, not the caller's fault
+        return GatewayError(502, "model_unavailable",
+                            f"The provider reports this model is unavailable (HTTP {exc.status_code}). "
+                            "Update config/pricing.yaml; `python scripts/list_models.py` shows current model IDs")
     if exc.kind == AUTH:  # our upstream credentials are wrong; don't blame the caller
         # The status code is safe to show (never the provider's message: some providers echo part of the key).
         # 401 usually = bad/missing key; 403 can also mean this key's organisation is not allowed to use this model.
@@ -230,7 +235,12 @@ class GatewayService:
                 if self.limits and ticket:
                     await self.limits.release_budget(ticket)
                 metrics.REQUESTS.labels(info.provider, model, "error").inc()
-                if not self.reliability.is_retryable(exc):
+                if exc.kind == MODEL_UNAVAILABLE:
+                    self.reliability.mark_model_unavailable(model)   # routing avoids it for a while
+                    log.warning("model_unavailable", extra={"fields": {
+                        "team": team_id, "provider": info.provider, "model": model, "status": exc.status_code,
+                        "detail": exc.message[:200]}})
+                if not self.reliability.can_fall_back(exc):
                     # Retryable failures are logged by Reliability; log the rest too so they are never silent.
                     # The provider's message is logged only for bad requests (it describes the request, e.g. an
                     # unknown model) and never for auth errors (some providers echo part of the key).

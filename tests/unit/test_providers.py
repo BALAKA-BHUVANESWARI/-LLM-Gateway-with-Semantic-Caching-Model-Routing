@@ -98,8 +98,8 @@ async def test_gemini_conversion():
             "usageMetadata": {"promptTokenCount": 10, "candidatesTokenCount": 4, "thoughtsTokenCount": 6},
         })
 
-    c = await make(GeminiProvider, handler).complete(REQ, "gemini-2.5-flash")
-    assert seen["url"].endswith("/models/gemini-2.5-flash:generateContent") and "secret" not in seen["url"]
+    c = await make(GeminiProvider, handler).complete(REQ, "gemini-3.5-flash-lite")
+    assert seen["url"].endswith("/models/gemini-3.5-flash-lite:generateContent") and "secret" not in seen["url"]
     assert seen["body"]["systemInstruction"]["parts"][0]["text"] == "Be brief."
     assert [x["role"] for x in seen["body"]["contents"]] == ["user", "model", "user"]
     assert (c.content, c.finish_reason, c.completion_tokens) == ("ab", "length", 10)
