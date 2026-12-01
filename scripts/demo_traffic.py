@@ -1,7 +1,7 @@
 """Send a varied stream of requests so every dashboard panel has something to show.
 
-    python scripts/demo_traffic.py                      # against http://127.0.0.1:8000
-    python scripts/demo_traffic.py --rounds 3 --url http://127.0.0.1:8000
+    python scripts/demo_traffic.py                      # against http://127.0.0.1:8010
+    python scripts/demo_traffic.py --rounds 3 --url http://127.0.0.1:8010
 
 Covers: easy/hard routing, exact + semantic cache hits, cache bypass, model overrides, rate-limit 429s (team demo-rate),
 budget exhaustion with warnings and 402s (team demo-budget). Provider failures / retries / circuit breaker need failing
@@ -28,7 +28,7 @@ def post(client, text, team="demo", headers=None, **body):
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--url", default="http://127.0.0.1:8000")
+    ap.add_argument("--url", default="http://127.0.0.1:8010")
     ap.add_argument("--rounds", type=int, default=2)
     a = ap.parse_args()
     seen = collections.Counter()

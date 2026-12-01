@@ -8,7 +8,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-APP = os.environ.get("STACK_APP_URL", "http://127.0.0.1:8000")
+APP = os.environ.get("STACK_APP_URL", "http://127.0.0.1:8010")
 PROM = os.environ.get("STACK_PROM_URL", "http://127.0.0.1:9090")
 GRAFANA = os.environ.get("STACK_GRAFANA_URL", "http://127.0.0.1:3000")
 AUTH = ("admin", os.environ.get("GRAFANA_ADMIN_PASSWORD", "admin"))
