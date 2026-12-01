@@ -117,7 +117,7 @@ async def _send(client: httpx.AsyncClient, item: dict, cfg: RunConfig):
         t0 = time.perf_counter()
         r = await client.post("/v1/chat/completions", json=body, headers={"X-Team-Id": "eval"})
         latency_ms = (time.perf_counter() - t0) * 1000
-        if r.status_code == 429 and retries < MAX_RETRIES_429 and cfg.provider == "real":
+        if r.status_code in (429, 503) and "retry-after" in r.headers and retries < MAX_RETRIES_429 and cfg.provider == "real":
             retries += 1                                            # client-side wait; excluded from latency
             await asyncio.sleep(min(float(r.headers.get("retry-after", 2)), 60))
             continue
@@ -136,7 +136,10 @@ async def run_mode(mode: str, items: list[dict], cfg: RunConfig, passes: tuple[s
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://gateway", timeout=180) as client:
                 for phase in passes:
                     recs = []
-                    for it in items:
+                    started = time.perf_counter()
+                    for n, it in enumerate(items, 1):
+                        if n % 10 == 0 or n == len(items):   # progress: real runs can take a long time
+                            print(f"  [{mode}/{phase}] {n}/{len(items)} requests, {(time.perf_counter() - started) / 60:.1f} min", flush=True)
                         r, latency_ms, retries = await _send(client, it, cfg)
                         rec = Record(it["id"], it["kind"], it["group"], it["expect"], it["router_label"], mode, phase,
                                      r.status_code, latency_ms=round(latency_ms, 3), retries=retries)
