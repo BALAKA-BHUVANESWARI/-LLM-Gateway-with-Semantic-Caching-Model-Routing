@@ -9,8 +9,13 @@ models:
   gpt-4o:              {tier: strong, provider: openai,    input_per_1m: 2.50, output_per_1m: 10.00}
   claude-haiku-4-5:    {tier: cheap, provider: anthropic, input_per_1m: 1.00, output_per_1m: 5.00}
   claude-sonnet-4-5:   {tier: strong, provider: anthropic, input_per_1m: 3.00, output_per_1m: 15.00}
-  llama-3.3-70b-versatile: {tier: strong, provider: groq,  input_per_1m: 0.59, output_per_1m: 0.79}
-  llama-3.1-8b-instant: {tier: cheap, provider: groq, input_per_1m: 0.05, output_per_1m: 0.08}
+  # Model IDs must exist for YOUR key: run `python scripts/list_models.py`. Groq/Google retire models without notice.
+  # Groq's own pages disagree on gpt-oss prices (120b: $0.33/$0.71 on the model page vs $0.15/$0.60 elsewhere); verify on console.groq.com.
+  # gpt-oss are REASONING models: reasoning tokens count as (billed) output and consume max_tokens.
+  openai/gpt-oss-20b:  {tier: cheap, provider: groq, input_per_1m: 0.075, output_per_1m: 0.30}
+  openai/gpt-oss-120b: {tier: strong, provider: groq, input_per_1m: 0.33, output_per_1m: 0.71}
+  gemini-2.5-flash-lite: {tier: cheap, provider: gemini, input_per_1m: 0.10, output_per_1m: 0.40}
+  gemini-2.5-pro: {tier: strong, provider: gemini, input_per_1m: 1.25, output_per_1m: 10.00}
   gemini-2.5-flash:    {tier: cheap, provider: gemini,    input_per_1m: 0.30, output_per_1m: 2.50}
   mock-cheap:          {tier: cheap, provider: mock,      input_per_1m: 0.15, output_per_1m: 0.60, simulated: true}
   mock-strong:         {tier: strong, provider: mock,      input_per_1m: 2.50, output_per_1m: 10.00, simulated: true}

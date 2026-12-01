@@ -3,7 +3,7 @@
 The judge sees the question, an optional reference answer, an optional baseline answer (context only: it is NOT
 assumed correct) and the candidate answer. Judge reliability is checked against a small human-scored set:
 
-    python -m eval.judge --calibrate --model llama-3.3-70b-versatile     # needs the provider's API key in the environment
+    python -m eval.judge --calibrate --model openai/gpt-oss-120b     # needs the provider's API key in the environment
 
 `eval/datasets/judge_calibration.jsonl` ships with assistant-assigned scores (human_reviewed=false): replace them with
 your own scores and set human_reviewed=true before trusting the agreement numbers.
@@ -70,7 +70,7 @@ class Judge:
         req = ChatCompletionRequest(
             messages=[{"role": "system", "content": SYSTEM},
                       {"role": "user", "content": build_prompt(question, answer, reference, baseline)}],
-            temperature=0, max_tokens=120,
+            temperature=0, max_tokens=1500,  # reasoning models spend tokens thinking before the JSON
         )
         cost, raw = 0.0, ""
         for _ in range(2):  # one retry if the output is not valid JSON
