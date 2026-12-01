@@ -27,6 +27,7 @@ class MockSettings(BaseModel):
     error_rate: float = Field(default=0.0, ge=0, le=1)  # random failures on top of `mode`
     retry_after_s: float = 1.0
     seed: int | None = None
+    latency_ms_by_model: dict[str, float] = Field(default_factory=dict)  # simulated per-model latency
 
 
 class CacheSettings(BaseModel):
@@ -63,6 +64,7 @@ class Settings(BaseModel):
     mock: MockSettings = MockSettings()
     cache: CacheSettings = CacheSettings()
     routing_enabled: bool = True
+    debug_headers: bool = False  # EVAL_DEBUG_HEADERS: expose X-Cache-Source-Id (evaluation only)
     routing_config: Path = Path("config/routing.yaml")
 
 
@@ -81,6 +83,7 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         seed=int(env["MOCK_SEED"]) if env.get("MOCK_SEED") else None,
     )
     s.routing_enabled = env.get("ROUTING_ENABLED", "true").lower() in ("1", "true", "yes")
+    s.debug_headers = env.get("EVAL_DEBUG_HEADERS", "false").lower() in ("1", "true", "yes")
     s.routing_config = Path(env.get("ROUTING_CONFIG", s.routing_config))
     c = s.cache
     c.enabled = env.get("CACHE_ENABLED", "true").lower() in ("1", "true", "yes")

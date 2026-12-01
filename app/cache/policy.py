@@ -89,6 +89,12 @@ def semantic_scope(request: ChatCompletionRequest, team: str, model: str, versio
     return _sha({"v": version, "team": team, "model": model, "system": system, **_params(request)})[:32]
 
 
+def request_fingerprint(request: ChatCompletionRequest) -> str:
+    """Short hash of the full normalized conversation. Stored with each cache entry so evaluations can
+    check WHICH request a cache hit was served from (see EVAL_DEBUG_HEADERS). Not reversible to the text."""
+    return _sha([[m.role, normalize_text(m.content)] for m in request.messages])[:16]
+
+
 def last_user_message(request: ChatCompletionRequest) -> str:
     return normalize_text(next(m.content for m in reversed(request.messages) if m.role == "user"))
 

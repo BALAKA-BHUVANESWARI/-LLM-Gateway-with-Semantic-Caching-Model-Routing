@@ -1,0 +1,5 @@
+# Extra dependencies for the evaluation framework only (not needed by the gateway or Docker image)
+pyarrow==19.0.1
+matplotlib==3.9.0
+scipy==1.16.0
+huggingface_hub==2.5.0

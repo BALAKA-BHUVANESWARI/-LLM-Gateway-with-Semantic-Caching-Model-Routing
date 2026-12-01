@@ -35,6 +35,7 @@ class CachedEntry:
     cost_simulated: bool
     created_at: float
     expires_at: float
+    source_id: str = ""  # fingerprint of the request that produced this entry
 
 
 @dataclass

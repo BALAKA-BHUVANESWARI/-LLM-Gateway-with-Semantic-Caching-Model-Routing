@@ -1,0 +1,30 @@
+{"a": "What is a Python list?", "b": "What is a Python tuple?", "equivalent": false, "category": "similar_wording", "source": "assistant-written"}
+{"a": "What is the capital of France?", "b": "What is the capital of Germany?", "equivalent": false, "category": "one_word_differs", "source": "assistant-written"}
+{"a": "Convert 5 km to miles.", "b": "Convert 50 km to miles.", "equivalent": false, "category": "numbers", "source": "assistant-written"}
+{"a": "Is it safe to eat raw eggs?", "b": "Is it not safe to eat raw eggs?", "equivalent": false, "category": "negation", "source": "assistant-written"}
+{"a": "How do I sort a list in ascending order in Python?", "b": "How do I sort a list in descending order in Python?", "equivalent": false, "category": "antonym", "source": "assistant-written"}
+{"a": "Explain how to enable autocommit in MySQL.", "b": "Explain how to disable autocommit in MySQL.", "equivalent": false, "category": "antonym", "source": "assistant-written"}
+{"a": "What is 12 times 12?", "b": "What is 12 plus 12?", "equivalent": false, "category": "operation", "source": "assistant-written"}
+{"a": "How do I install Python on Windows?", "b": "How do I install Python on Linux?", "equivalent": false, "category": "platform", "source": "assistant-written"}
+{"a": "Who won the 2018 World Cup?", "b": "Who won the 2022 World Cup?", "equivalent": false, "category": "numbers", "source": "assistant-written"}
+{"a": "Is Java faster than Python?", "b": "Is Python faster than Java?", "equivalent": false, "category": "word_order", "source": "assistant-written"}
+{"a": "Translate 'hello' to Spanish.", "b": "Translate 'hello' to French.", "equivalent": false, "category": "one_word_differs", "source": "assistant-written"}
+{"a": "What are the pros of remote work?", "b": "What are the cons of remote work?", "equivalent": false, "category": "antonym", "source": "assistant-written"}
+{"a": "How do I open a file for reading in Python?", "b": "How do I open a file for writing in Python?", "equivalent": false, "category": "antonym", "source": "assistant-written"}
+{"a": "What is the boiling point of water in Celsius?", "b": "What is the boiling point of water in Fahrenheit?", "equivalent": false, "category": "unit", "source": "assistant-written"}
+{"a": "How many calories are in an apple?", "b": "How many calories are in an orange?", "equivalent": false, "category": "one_word_differs", "source": "assistant-written"}
+{"a": "Write a haiku about spring.", "b": "Write a haiku about autumn.", "equivalent": false, "category": "one_word_differs", "source": "assistant-written"}
+{"a": "What does git merge do?", "b": "What does git rebase do?", "equivalent": false, "category": "one_word_differs", "source": "assistant-written"}
+{"a": "Is 17 a prime number?", "b": "Is 18 a prime number?", "equivalent": false, "category": "numbers", "source": "assistant-written"}
+{"a": "What is the weather in Paris today?", "b": "What was the weather in Paris yesterday?", "equivalent": false, "category": "time_sensitive", "source": "assistant-written"}
+{"a": "How do I reset the password for user alice?", "b": "How do I reset the password for user bob?", "equivalent": false, "category": "sensitive_user_specific", "source": "assistant-written"}
+{"a": "What is the capital of France?", "b": "Which city is the capital of France?", "equivalent": true, "category": "paraphrase", "source": "assistant-written"}
+{"a": "How do I reverse a string in Python?", "b": "What is the way to reverse a string in Python?", "equivalent": true, "category": "paraphrase", "source": "assistant-written"}
+{"a": "What does HTTP stand for?", "b": "What is the full form of HTTP?", "equivalent": true, "category": "paraphrase", "source": "assistant-written"}
+{"a": "Explain what an API is.", "b": "What is an API?", "equivalent": true, "category": "paraphrase", "source": "assistant-written"}
+{"a": "How do I delete a file in Python?", "b": "How can I remove a file using Python?", "equivalent": true, "category": "paraphrase", "source": "assistant-written"}
+{"a": "What is machine learning?", "b": "Can you explain machine learning?", "equivalent": true, "category": "paraphrase", "source": "assistant-written"}
+{"a": "Why is the sky blue?", "b": "What makes the sky look blue?", "equivalent": true, "category": "paraphrase", "source": "assistant-written"}
+{"a": "What is the speed of light?", "b": "How fast does light travel?", "equivalent": true, "category": "paraphrase", "source": "assistant-written"}
+{"a": "How do I make a list in Python?", "b": "How can I create a list in Python?", "equivalent": true, "category": "paraphrase", "source": "assistant-written"}
+{"a": "What is the difference between TCP and UDP?", "b": "How do TCP and UDP differ?", "equivalent": true, "category": "paraphrase", "source": "assistant-written"}
