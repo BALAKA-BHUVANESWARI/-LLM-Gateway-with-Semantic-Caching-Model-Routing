@@ -73,10 +73,10 @@ blocks. Cache keys also include `CACHE_VERSION`. Redis errors fail open (request
 Controls: `X-Cache-Bypass: true` skips lookup *and* store; `DELETE /v1/cache` (with `X-Team-Id`) or `?all=true`
 invalidates; `GET /health/cache`. Settings: `CACHE_ENABLED`, `SEMANTIC_CACHE_ENABLED`, `CACHE_TTL_S`, `SEMANTIC_THRESHOLD`.
 
-**Known limitation:** the default threshold 0.92 is deliberately conservative and *not yet tuned*. With MiniLM, a plain
-paraphrase ("What is a Python list?" vs "Explain Python lists") scored ~0.89 and is rejected at 0.92; "list" vs "tuple"
-scored ~0.64. Phase 4 measures hit-rate vs false-hit-rate across thresholds. Lexical guards do not catch every wrong
-match (e.g. "France" vs "Germany" differ by one word); that is exactly what the threshold sweep must quantify.
+**Threshold:** the default is **0.96**, raised from 0.92 after the Phase 4 measurements (see Evaluation). It is a trade-off, not a
+guarantee: with MiniLM a plain paraphrase ("What is a Python list?" vs "Explain Python lists") scores ~0.89 and is NOT served from
+cache, and some wrong matches (antonyms, word order) still score above 0.96 or can occur at any threshold. The committed
+`eval/reports/report.md` was measured at 0.92; `eval/reports/threshold_0.96/report.md` at the current default.
 
 ## Model routing (Phase 3)
 

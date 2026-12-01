@@ -388,7 +388,7 @@ def main() -> None:
     ap.add_argument("--strong-model", default=None)
     ap.add_argument("--judge-model", default=None)
     ap.add_argument("--judge-sample", type=int, default=60)
-    ap.add_argument("--threshold", type=float, default=0.92)
+    ap.add_argument("--threshold", type=float, default=0.96)
     ap.add_argument("--workload", default="eval/datasets/workload.jsonl")
     ap.add_argument("--limit", type=int, default=0, help="use only the first N workload items (quick runs)")
     ap.add_argument("--seed", type=int, default=7)
