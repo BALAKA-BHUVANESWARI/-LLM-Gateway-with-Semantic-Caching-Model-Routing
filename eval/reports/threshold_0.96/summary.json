@@ -1,0 +1,782 @@
+{
+  "meta": {
+    "date": "2026-12-01",
+    "commit": "9731abf",
+    "provider": "mock",
+    "items": 367,
+    "seed": 7,
+    "workload_sha": "6e8b57fb4e4b43a105bb9a0017c7dd376e1ca666c80e2ce8ef887bac1c7c68cb",
+    "threshold": 0.96,
+    "pricing_snapshot": "2026-12-01",
+    "mock_latency_ms": {
+      "mock-cheap": 50.0,
+      "mock-strong": 150.0
+    },
+    "strong_model": "mock-strong"
+  },
+  "simulated": true,
+  "cold": {
+    "baseline": {
+      "requests": 367,
+      "ok": 367,
+      "errors": 0,
+      "retries_429": 0,
+      "simulated": true,
+      "cost_usd": 0.10558,
+      "input_cost_usd": 0.02125,
+      "output_cost_usd": 0.08433,
+      "tokens_in": 8500,
+      "tokens_out": 8433,
+      "exact_hits": 0,
+      "semantic_hits": 0,
+      "misses": 367,
+      "hit_rate": 0.0,
+      "false_semantic_hits": 0,
+      "false_hit_rate": null,
+      "wrong_exact_hits": 0,
+      "latency_ms": {
+        "avg": 160.04730245231607,
+        "p50": 159.093,
+        "p95": 167.5565
+      },
+      "latency_by_outcome_ms": {
+        "MISS": {
+          "n": 367,
+          "avg": 160.04730245231607
+        },
+        "HIT-EXACT": null,
+        "HIT-SEMANTIC": null
+      },
+      "models": {
+        "mock-strong": 367
+      },
+      "routing": {
+        "none:n/a:request": 367
+      },
+      "by_kind": {
+        "complex": {
+          "requests": 30,
+          "exact_hits": 0,
+          "semantic_hits": 0,
+          "false_hits": 0,
+          "must_miss": 0,
+          "must_miss_but_hit": 0
+        },
+        "simple": {
+          "requests": 90,
+          "exact_hits": 0,
+          "semantic_hits": 0,
+          "false_hits": 0,
+          "must_miss": 0,
+          "must_miss_but_hit": 0
+        },
+        "adversarial": {
+          "requests": 59,
+          "exact_hits": 0,
+          "semantic_hits": 0,
+          "false_hits": 0,
+          "must_miss": 20,
+          "must_miss_but_hit": 0
+        },
+        "coding": {
+          "requests": 30,
+          "exact_hits": 0,
+          "semantic_hits": 0,
+          "false_hits": 0,
+          "must_miss": 0,
+          "must_miss_but_hit": 0
+        },
+        "context": {
+          "requests": 18,
+          "exact_hits": 0,
+          "semantic_hits": 0,
+          "false_hits": 0,
+          "must_miss": 6,
+          "must_miss_but_hit": 0
+        },
+        "system": {
+          "requests": 20,
+          "exact_hits": 0,
+          "semantic_hits": 0,
+          "false_hits": 0,
+          "must_miss": 10,
+          "must_miss_but_hit": 0
+        },
+        "repeat": {
+          "requests": 50,
+          "exact_hits": 0,
+          "semantic_hits": 0,
+          "false_hits": 0,
+          "must_miss": 0,
+          "must_miss_but_hit": 0
+        },
+        "similar": {
+          "requests": 40,
+          "exact_hits": 0,
+          "semantic_hits": 0,
+          "false_hits": 0,
+          "must_miss": 0,
+          "must_miss_but_hit": 0
+        },
+        "near_miss": {
+          "requests": 30,
+          "exact_hits": 0,
+          "semantic_hits": 0,
+          "false_hits": 0,
+          "must_miss": 30,
+          "must_miss_but_hit": 0
+        }
+      }
+    },
+    "cache_only": {
+      "requests": 367,
+      "ok": 367,
+      "errors": 0,
+      "retries_429": 0,
+      "simulated": true,
+      "cost_usd": 0.08675,
+      "input_cost_usd": 0.01729,
+      "output_cost_usd": 0.06946000000000001,
+      "tokens_in": 6916,
+      "tokens_out": 6946,
+      "exact_hits": 56,
+      "semantic_hits": 10,
+      "misses": 301,
+      "hit_rate": 0.17983651226158037,
+      "false_semantic_hits": 1,
+      "false_hit_rate": 0.1,
+      "wrong_exact_hits": 0,
+      "latency_ms": {
+        "avg": 161.13120163487739,
+        "p50": 189.229,
+        "p95": 217.2886
+      },
+      "latency_by_outcome_ms": {
+        "MISS": {
+          "n": 301,
+          "avg": 194.8222956810631
+        },
+        "HIT-EXACT": {
+          "n": 56,
+          "avg": 3.4422857142857146
+        },
+        "HIT-SEMANTIC": {
+          "n": 10,
+          "avg": 30.087200000000003
+        }
+      },
+      "models": {
+        "mock-strong": 367
+      },
+      "routing": {
+        "none:n/a:request": 301,
+        "cache": 66
+      },
+      "by_kind": {
+        "complex": {
+          "requests": 30,
+          "exact_hits": 0,
+          "semantic_hits": 0,
+          "false_hits": 0,
+          "must_miss": 0,
+          "must_miss_but_hit": 0
+        },
+        "simple": {
+          "requests": 90,
+          "exact_hits": 0,
+          "semantic_hits": 0,
+          "false_hits": 0,
+          "must_miss": 0,
+          "must_miss_but_hit": 0
+        },
+        "adversarial": {
+          "requests": 59,
+          "exact_hits": 0,
+          "semantic_hits": 4,
+          "false_hits": 1,
+          "must_miss": 20,
+          "must_miss_but_hit": 1
+        },
+        "coding": {
+          "requests": 30,
+          "exact_hits": 0,
+          "semantic_hits": 0,
+          "false_hits": 0,
+          "must_miss": 0,
+          "must_miss_but_hit": 0
+        },
+        "context": {
+          "requests": 18,
+          "exact_hits": 6,
+          "semantic_hits": 0,
+          "false_hits": 0,
+          "must_miss": 6,
+          "must_miss_but_hit": 0
+        },
+        "system": {
+          "requests": 20,
+          "exact_hits": 0,
+          "semantic_hits": 0,
+          "false_hits": 0,
+          "must_miss": 10,
+          "must_miss_but_hit": 0
+        },
+        "repeat": {
+          "requests": 50,
+          "exact_hits": 50,
+          "semantic_hits": 0,
+          "false_hits": 0,
+          "must_miss": 0,
+          "must_miss_but_hit": 0
+        },
+        "similar": {
+          "requests": 40,
+          "exact_hits": 0,
+          "semantic_hits": 6,
+          "false_hits": 0,
+          "must_miss": 0,
+          "must_miss_but_hit": 0
+        },
+        "near_miss": {
+          "requests": 30,
+          "exact_hits": 0,
+          "semantic_hits": 0,
+          "false_hits": 0,
+          "must_miss": 30,
+          "must_miss_but_hit": 0
+        }
+      }
+    },
+    "router_only": {
+      "requests": 367,
+      "ok": 367,
+      "errors": 0,
+      "retries_429": 0,
+      "simulated": true,
+      "cost_usd": 0.05099655,
+      "input_cost_usd": 0.01209675,
+      "output_cost_usd": 0.0388998,
+      "tokens_in": 8500,
+      "tokens_out": 8433,
+      "exact_hits": 0,
+      "semantic_hits": 0,
+      "misses": 367,
+      "hit_rate": 0.0,
+      "false_semantic_hits": 0,
+      "false_hit_rate": null,
+      "wrong_exact_hits": 0,
+      "latency_ms": {
+        "avg": 82.28115258855586,
+        "p50": 63.415,
+        "p95": 157.443
+      },
+      "latency_by_outcome_ms": {
+        "MISS": {
+          "n": 367,
+          "avg": 82.28115258855586
+        },
+        "HIT-EXACT": null,
+        "HIT-SEMANTIC": null
+      },
+      "models": {
+        "mock-strong": 75,
+        "mock-cheap": 292
+      },
+      "routing": {
+        "rules:hard:auto": 75,
+        "rules:easy:auto": 292
+      },
+      "by_kind": {
+        "complex": {
+          "requests": 30,
+          "exact_hits": 0,
+          "semantic_hits": 0,
+          "false_hits": 0,
+          "must_miss": 0,
+          "must_miss_but_hit": 0
+        },
+        "simple": {
+          "requests": 90,
+          "exact_hits": 0,
+          "semantic_hits": 0,
+          "false_hits": 0,
+          "must_miss": 0,
+          "must_miss_but_hit": 0
+        },
+        "adversarial": {
+          "requests": 59,
+          "exact_hits": 0,
+          "semantic_hits": 0,
+          "false_hits": 0,
+          "must_miss": 20,
+          "must_miss_but_hit": 0
+        },
+        "coding": {
+          "requests": 30,
+          "exact_hits": 0,
+          "semantic_hits": 0,
+          "false_hits": 0,
+          "must_miss": 0,
+          "must_miss_but_hit": 0
+        },
+        "context": {
+          "requests": 18,
+          "exact_hits": 0,
+          "semantic_hits": 0,
+          "false_hits": 0,
+          "must_miss": 6,
+          "must_miss_but_hit": 0
+        },
+        "system": {
+          "requests": 20,
+          "exact_hits": 0,
+          "semantic_hits": 0,
+          "false_hits": 0,
+          "must_miss": 10,
+          "must_miss_but_hit": 0
+        },
+        "repeat": {
+          "requests": 50,
+          "exact_hits": 0,
+          "semantic_hits": 0,
+          "false_hits": 0,
+          "must_miss": 0,
+          "must_miss_but_hit": 0
+        },
+        "similar": {
+          "requests": 40,
+          "exact_hits": 0,
+          "semantic_hits": 0,
+          "false_hits": 0,
+          "must_miss": 0,
+          "must_miss_but_hit": 0
+        },
+        "near_miss": {
+          "requests": 30,
+          "exact_hits": 0,
+          "semantic_hits": 0,
+          "false_hits": 0,
+          "must_miss": 30,
+          "must_miss_but_hit": 0
+        }
+      }
+    },
+    "cache_router": {
+      "requests": 367,
+      "ok": 367,
+      "errors": 0,
+      "retries_429": 0,
+      "simulated": true,
+      "cost_usd": 0.04249245,
+      "input_cost_usd": 0.00987105,
+      "output_cost_usd": 0.0326214,
+      "tokens_in": 6916,
+      "tokens_out": 6946,
+      "exact_hits": 56,
+      "semantic_hits": 10,
+      "misses": 301,
+      "hit_rate": 0.17983651226158037,
+      "false_semantic_hits": 1,
+      "false_hit_rate": 0.1,
+      "wrong_exact_hits": 0,
+      "latency_ms": {
+        "avg": 95.82954223433241,
+        "p50": 92.327,
+        "p95": 219.4392
+      },
+      "latency_by_outcome_ms": {
+        "MISS": {
+          "n": 301,
+          "avg": 115.22901661129569
+        },
+        "HIT-EXACT": {
+          "n": 56,
+          "avg": 3.274946428571429
+        },
+        "HIT-SEMANTIC": {
+          "n": 10,
+          "avg": 30.2111
+        }
+      },
+      "models": {
+        "mock-strong": 75,
+        "mock-cheap": 292
+      },
+      "routing": {
+        "rules:hard:auto": 64,
+        "rules:easy:auto": 237,
+        "cache": 66
+      },
+      "by_kind": {
+        "complex": {
+          "requests": 30,
+          "exact_hits": 0,
+          "semantic_hits": 0,
+          "false_hits": 0,
+          "must_miss": 0,
+          "must_miss_but_hit": 0
+        },
+        "simple": {
+          "requests": 90,
+          "exact_hits": 0,
+          "semantic_hits": 0,
+          "false_hits": 0,
+          "must_miss": 0,
+          "must_miss_but_hit": 0
+        },
+        "adversarial": {
+          "requests": 59,
+          "exact_hits": 0,
+          "semantic_hits": 4,
+          "false_hits": 1,
+          "must_miss": 20,
+          "must_miss_but_hit": 1
+        },
+        "coding": {
+          "requests": 30,
+          "exact_hits": 0,
+          "semantic_hits": 0,
+          "false_hits": 0,
+          "must_miss": 0,
+          "must_miss_but_hit": 0
+        },
+        "context": {
+          "requests": 18,
+          "exact_hits": 6,
+          "semantic_hits": 0,
+          "false_hits": 0,
+          "must_miss": 6,
+          "must_miss_but_hit": 0
+        },
+        "system": {
+          "requests": 20,
+          "exact_hits": 0,
+          "semantic_hits": 0,
+          "false_hits": 0,
+          "must_miss": 10,
+          "must_miss_but_hit": 0
+        },
+        "repeat": {
+          "requests": 50,
+          "exact_hits": 50,
+          "semantic_hits": 0,
+          "false_hits": 0,
+          "must_miss": 0,
+          "must_miss_but_hit": 0
+        },
+        "similar": {
+          "requests": 40,
+          "exact_hits": 0,
+          "semantic_hits": 6,
+          "false_hits": 0,
+          "must_miss": 0,
+          "must_miss_but_hit": 0
+        },
+        "near_miss": {
+          "requests": 30,
+          "exact_hits": 0,
+          "semantic_hits": 0,
+          "false_hits": 0,
+          "must_miss": 30,
+          "must_miss_but_hit": 0
+        }
+      }
+    }
+  },
+  "warm": {
+    "cache_only": {
+      "requests": 367,
+      "ok": 367,
+      "errors": 0,
+      "retries_429": 0,
+      "simulated": true,
+      "cost_usd": 0.0061225,
+      "input_cost_usd": 0.0015425,
+      "output_cost_usd": 0.00458,
+      "tokens_in": 617,
+      "tokens_out": 458,
+      "exact_hits": 344,
+      "semantic_hits": 10,
+      "misses": 13,
+      "hit_rate": 0.9645776566757494,
+      "false_semantic_hits": 1,
+      "false_hit_rate": 0.1,
+      "wrong_exact_hits": 0,
+      "latency_ms": {
+        "avg": 8.685468664850136,
+        "p50": 2.431,
+        "p95": 22.254699999999996
+      },
+      "latency_by_outcome_ms": {
+        "MISS": {
+          "n": 13,
+          "avg": 161.2359230769231
+        },
+        "HIT-EXACT": {
+          "n": 344,
+          "avg": 2.4984476744186046
+        },
+        "HIT-SEMANTIC": {
+          "n": 10,
+          "avg": 23.2034
+        }
+      },
+      "models": {
+        "mock-strong": 367
+      },
+      "routing": {
+        "cache": 354,
+        "none:n/a:request": 13
+      },
+      "by_kind": {
+        "complex": {
+          "requests": 30,
+          "exact_hits": 24,
+          "semantic_hits": 0,
+          "false_hits": 0,
+          "must_miss": 0,
+          "must_miss_but_hit": 0
+        },
+        "simple": {
+          "requests": 90,
+          "exact_hits": 88,
+          "semantic_hits": 0,
+          "false_hits": 0,
+          "must_miss": 0,
+          "must_miss_but_hit": 0
+        },
+        "adversarial": {
+          "requests": 59,
+          "exact_hits": 51,
+          "semantic_hits": 4,
+          "false_hits": 1,
+          "must_miss": 20,
+          "must_miss_but_hit": 18
+        },
+        "coding": {
+          "requests": 30,
+          "exact_hits": 30,
+          "semantic_hits": 0,
+          "false_hits": 0,
+          "must_miss": 0,
+          "must_miss_but_hit": 0
+        },
+        "context": {
+          "requests": 18,
+          "exact_hits": 18,
+          "semantic_hits": 0,
+          "false_hits": 0,
+          "must_miss": 6,
+          "must_miss_but_hit": 6
+        },
+        "system": {
+          "requests": 20,
+          "exact_hits": 20,
+          "semantic_hits": 0,
+          "false_hits": 0,
+          "must_miss": 10,
+          "must_miss_but_hit": 10
+        },
+        "repeat": {
+          "requests": 50,
+          "exact_hits": 50,
+          "semantic_hits": 0,
+          "false_hits": 0,
+          "must_miss": 0,
+          "must_miss_but_hit": 0
+        },
+        "similar": {
+          "requests": 40,
+          "exact_hits": 33,
+          "semantic_hits": 6,
+          "false_hits": 0,
+          "must_miss": 0,
+          "must_miss_but_hit": 0
+        },
+        "near_miss": {
+          "requests": 30,
+          "exact_hits": 30,
+          "semantic_hits": 0,
+          "false_hits": 0,
+          "must_miss": 30,
+          "must_miss_but_hit": 30
+        }
+      }
+    },
+    "cache_router": {
+      "requests": 367,
+      "ok": 367,
+      "errors": 0,
+      "retries_429": 0,
+      "simulated": true,
+      "cost_usd": 0.00454565,
+      "input_cost_usd": 0.00129105,
+      "output_cost_usd": 0.0032546000000000003,
+      "tokens_in": 617,
+      "tokens_out": 458,
+      "exact_hits": 344,
+      "semantic_hits": 10,
+      "misses": 13,
+      "hit_rate": 0.9645776566757494,
+      "false_semantic_hits": 1,
+      "false_hit_rate": 0.1,
+      "wrong_exact_hits": 0,
+      "latency_ms": {
+        "avg": 6.442822888283378,
+        "p50": 2.211,
+        "p95": 20.913099999999993
+      },
+      "latency_by_outcome_ms": {
+        "MISS": {
+          "n": 13,
+          "avg": 103.48523076923077
+        },
+        "HIT-EXACT": {
+          "n": 344,
+          "avg": 2.3255319767441858
+        },
+        "HIT-SEMANTIC": {
+          "n": 10,
+          "avg": 21.9225
+        }
+      },
+      "models": {
+        "mock-strong": 75,
+        "mock-cheap": 292
+      },
+      "routing": {
+        "cache": 354,
+        "rules:hard:auto": 6,
+        "rules:easy:auto": 7
+      },
+      "by_kind": {
+        "complex": {
+          "requests": 30,
+          "exact_hits": 24,
+          "semantic_hits": 0,
+          "false_hits": 0,
+          "must_miss": 0,
+          "must_miss_but_hit": 0
+        },
+        "simple": {
+          "requests": 90,
+          "exact_hits": 88,
+          "semantic_hits": 0,
+          "false_hits": 0,
+          "must_miss": 0,
+          "must_miss_but_hit": 0
+        },
+        "adversarial": {
+          "requests": 59,
+          "exact_hits": 51,
+          "semantic_hits": 4,
+          "false_hits": 1,
+          "must_miss": 20,
+          "must_miss_but_hit": 18
+        },
+        "coding": {
+          "requests": 30,
+          "exact_hits": 30,
+          "semantic_hits": 0,
+          "false_hits": 0,
+          "must_miss": 0,
+          "must_miss_but_hit": 0
+        },
+        "context": {
+          "requests": 18,
+          "exact_hits": 18,
+          "semantic_hits": 0,
+          "false_hits": 0,
+          "must_miss": 6,
+          "must_miss_but_hit": 6
+        },
+        "system": {
+          "requests": 20,
+          "exact_hits": 20,
+          "semantic_hits": 0,
+          "false_hits": 0,
+          "must_miss": 10,
+          "must_miss_but_hit": 10
+        },
+        "repeat": {
+          "requests": 50,
+          "exact_hits": 50,
+          "semantic_hits": 0,
+          "false_hits": 0,
+          "must_miss": 0,
+          "must_miss_but_hit": 0
+        },
+        "similar": {
+          "requests": 40,
+          "exact_hits": 33,
+          "semantic_hits": 6,
+          "false_hits": 0,
+          "must_miss": 0,
+          "must_miss_but_hit": 0
+        },
+        "near_miss": {
+          "requests": 30,
+          "exact_hits": 30,
+          "semantic_hits": 0,
+          "false_hits": 0,
+          "must_miss": 30,
+          "must_miss_but_hit": 30
+        }
+      }
+    }
+  },
+  "router": {
+    "n": 150,
+    "label_note": "proxy labels: QQP questions = easy; GSM8K and MBPP = hard",
+    "rules": {
+      "accuracy": 0.86,
+      "precision_hard": 0.9535,
+      "recall_hard": 0.6833,
+      "f1_hard": 0.7961,
+      "confusion_matrix": [
+        [
+          88,
+          2
+        ],
+        [
+          19,
+          41
+        ]
+      ],
+      "n": 150,
+      "by_kind": {
+        "coding": 1.0,
+        "complex": 0.367,
+        "simple": 0.978
+      }
+    },
+    "ml": {
+      "accuracy": 0.74,
+      "precision_hard": 0.6842,
+      "recall_hard": 0.65,
+      "f1_hard": 0.6667,
+      "confusion_matrix": [
+        [
+          72,
+          18
+        ],
+        [
+          21,
+          39
+        ]
+      ],
+      "n": 150,
+      "by_kind": {
+        "coding": 0.9,
+        "complex": 0.4,
+        "simple": 0.8
+      }
+    },
+    "overhead_us_per_query": {
+      "rules": 72.3,
+      "ml": 659.3
+    }
+  },
+  "quality": null,
+  "sweep": null
+}

@@ -112,6 +112,57 @@ ML accuracy 0.954 / hard-recall 0.952. 5-fold CV over all 211 rows: rules 0.829,
 are assistant-written and **none are human-reviewed yet**, so ML may be learning the authoring style; the rules were not tuned on
 this data. The default stays `rules` until labels are reviewed and Phase 4 measures cost/latency/quality on a public dataset.
 
+## Evaluation (Phase 4)
+
+```powershell
+pip install -r requirements-eval.txt
+docker compose up -d redis
+python -m eval.build_dataset                 # downloads QQP / GSM8K / MBPP (not committed), builds eval/datasets/workload.jsonl
+python -m eval.benchmark                     # mock provider: simulated cost/latency, no API spend  -> eval/reports/report.md
+python -m eval.benchmark --threshold 0.96 --skip-sweep --out-dir eval/reports/threshold_0.96
+# real run (needs GROQ_API_KEY in .env): quality, real latency/cost
+python -m eval.benchmark --provider real --strong-model llama-3.3-70b-versatile --judge-model llama-3.3-70b-versatile
+python -m eval.judge --calibrate --model llama-3.3-70b-versatile     # judge vs human-scored set
+```
+
+The four modes (baseline / cache only / router only / cache + router) replay the same 367-request workload through the real
+gateway code in-process. The workload mixes QQP questions, QQP duplicate and non-duplicate pairs, GSM8K, MBPP, 30 handwritten
+trap pairs (list/tuple, weather today/yesterday, password for alice/bob, numbers, negation, antonyms...), 6 multi-turn
+context cases and 10 system-prompt variants. A debug-only header (`EVAL_DEBUG_HEADERS`) reveals which earlier request a
+cache hit was served from, so false hits are judged against ground-truth groups. Full results: **`eval/reports/report.md`**
+(threshold 0.92) and `eval/reports/threshold_0.96/report.md`; sweep data and plot: `threshold_sweep.csv/png`.
+
+**What this run is, and is not.** It used the *mock provider*: costs are simulated (~4 chars/token, mock price rows) and provider
+latency is a configured assumption (cheap 50 ms, strong 150 ms). Measured for real: cache and false-hit behaviour (real
+MiniLM + Redis vector search), routing decisions, cache/embedding overhead. **Not measured here (no API key): answer quality
+(LLM judge), GSM8K accuracy, real latency and real cost.** The report prints `n/a` for those. Judge reliability is also `n/a`:
+the shipped calibration scores are assistant-written and unreviewed.
+
+Measured results (single run, seed 7, simulated costs):
+
+| | Baseline | Cache only | Router only | Cache + router |
+|---|---|---|---|---|
+| Cost saved vs baseline | - | 19.5% | 51.7% | 60.0% |
+| Cache hit rate | n/a | 20.7% | n/a | 20.7% |
+| False-hit rate (semantic hits) | n/a | 20.0% (4/20) | n/a | 20.0% (4/20) |
+
+What the numbers do and do not say:
+- The cost savings are mechanical (fewer or cheaper calls) but **say nothing about quality**; router savings in particular come
+  with an unmeasured quality cost. Hit rate is driven by how many repeats/paraphrases the designed workload contains.
+- **Semantic caching returned wrong answers.** At 0.92, 4 of 20 semantic hits were wrong, all on handwritten traps: ascending vs
+  descending sort, enable vs disable autocommit, pros vs cons, and "Is Python faster than Java?" vs "Is Java faster than Python?"
+  (similarity **0.993**). Embeddings cannot separate antonyms or word order; the lexical guards only cover numbers, negation and code.
+  Raising the threshold helps but does not remove them. At 0.96 there was 1 false hit in 10 semantic hits (cost saved 17.8%
+  instead of 19.5%). On the QQP threshold sweep (2000 pairs) false hits are 17% of hits at 0.92 and 9.6% at 0.96 (5.5% at 0.98).
+  The in-workload false-hit rate is lower than the sweep's because the cache holds only ~90 entries (fewer near neighbours).
+  **Treat the semantic cache as opt-in for workloads that tolerate near-duplicates; the exact cache had 0 wrong hits.**
+- Multi-turn context and system-prompt variants: 0 false hits (scope isolation and the exact-only rule worked).
+- Cache overhead is real: on a cold cache every miss pays embedding + Redis lookup (~20 ms here), so cache-only P50/P95 were
+  *worse* than baseline while the mean improved only because of hits. Run-to-run latency noise on this machine was ~10%.
+- **Routing:** on public prompts the rule-based router (accuracy 0.860) beat the ML router (0.740), the opposite of the Phase 3
+  author-data result: the ML model learned the author's phrasing. Both miss GSM8K word problems (recall ~0.37-0.40) because
+  they contain no "hard" keywords. The default classifier therefore stays `rules`.
+
 ## Tests
 
 Cache tests need Redis Stack: `docker compose up -d redis` (they skip automatically if it is unreachable).

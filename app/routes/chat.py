@@ -48,6 +48,8 @@ async def chat_completions(
     response.headers["X-Cache"] = result.cache
     if result.cache == "HIT-SEMANTIC" and result.similarity is not None:
         response.headers["X-Cache-Similarity"] = f"{result.similarity:.4f}"
+    if result.source_id and request.app.state.gateway.settings.debug_headers:  # evaluation only
+        response.headers["X-Cache-Source-Id"] = result.source_id
     response.headers["X-Model-Used"] = result.model
     response.headers["X-Routing-Decision"] = result.routing
     response.headers["X-Estimated-Cost-USD"] = f"{result.cost.total_usd:.8f}"

@@ -44,7 +44,7 @@ class MockProvider(LLMProvider):
     async def complete(self, request: ChatCompletionRequest, model: str) -> Completion:
         self.calls += 1
         s = self.settings
-        delay = s.latency_ms + self._rng.uniform(0, s.latency_jitter_ms)
+        delay = s.latency_ms_by_model.get(model, s.latency_ms) + self._rng.uniform(0, s.latency_jitter_ms)
         if delay > 0:
             await asyncio.sleep(delay / 1000)
 

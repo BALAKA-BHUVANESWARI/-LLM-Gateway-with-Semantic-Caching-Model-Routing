@@ -15,7 +15,7 @@ from ..errors import (
     GatewayError,
     ProviderError,
 )
-from ..cache.policy import check_eligibility
+from ..cache.policy import check_eligibility, request_fingerprint
 from ..cache.store import CacheService, Lookup
 from ..config import PROVIDER_ENDPOINTS
 from ..providers import LLMProvider
@@ -37,6 +37,7 @@ class GatewayResult:
     routing: str = "n/a"       # classifier:complexity:source, or "cache"
     similarity: float | None = None
     saved_usd: float = 0.0
+    source_id: str = ""        # cache hits: fingerprint of the request the entry came from
 
 
 def _to_gateway_error(exc: ProviderError) -> GatewayError:
@@ -175,6 +176,7 @@ class GatewayService:
                 "prompt_tokens": completion.prompt_tokens, "completion_tokens": completion.completion_tokens,
                 "model": model, "provider": info.provider,
                 "cost_usd": cost.total_usd, "cost_simulated": cost.simulated,
+                "source_id": request_fingerprint(request),
             })
 
         response = ChatCompletionResponse(
@@ -217,4 +219,5 @@ class GatewayService:
         return GatewayResult(
             response, e.provider, e.model, Cost(0.0, 0.0, 0.0, e.cost_simulated), latency_ms,
             cache=f"HIT-{kind.upper()}", routing="cache", similarity=lookup.similarity, saved_usd=e.cost_usd,
+            source_id=e.source_id,
         )
