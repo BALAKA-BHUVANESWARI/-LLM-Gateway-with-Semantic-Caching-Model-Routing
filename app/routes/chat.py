@@ -52,6 +52,14 @@ async def chat_completions(
         response.headers["X-Cache-Source-Id"] = result.source_id
     response.headers["X-Model-Used"] = result.model
     response.headers["X-Routing-Decision"] = result.routing
+    if result.fallback_from:
+        response.headers["X-Fallback-From"] = result.fallback_from
+    if result.rate and result.rate.remaining_requests is not None:
+        response.headers["X-RateLimit-Remaining-Requests"] = str(result.rate.remaining_requests)
+    if result.budget:
+        response.headers["X-Budget-Remaining-USD"] = f"{result.budget.remaining_usd:.6f}"
+        if result.budget.warning is not None:
+            response.headers["X-Budget-Warning"] = f"{100 * result.budget.warning:g}% of monthly budget used"
     response.headers["X-Estimated-Cost-USD"] = f"{result.cost.total_usd:.8f}"
     response.headers["X-Cost-Type"] = "simulated" if result.cost.simulated else "estimated"
     return result.response

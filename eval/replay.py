@@ -41,7 +41,7 @@ class RunConfig:
     provider: str = "mock"                      # "mock" (simulated) or "real" (uses API keys from the environment)
     strong_model: str = "mock-strong"           # the baseline / cache-only model
     threshold: float = 0.96
-    redis_url: str = "redis://localhost:6379"
+    redis_url: str = "redis://127.0.0.1:6379"
     mock_latency_ms: dict[str, float] = field(default_factory=lambda: {"mock-cheap": 50.0, "mock-strong": 150.0})
     embedder: Any = None                        # shared across modes so the model loads once
     max_tokens: int = 512
@@ -93,7 +93,7 @@ def build_app(mode: str, cfg: RunConfig):
         "PRICING_FILE": "config/pricing.yaml", "ROUTING_ENABLED": str(routing).lower(),
         "DEFAULT_MODEL": cfg.strong_model, "CACHE_ENABLED": "false", "EVAL_DEBUG_HEADERS": "true",
         "CACHE_PREFIX": prefix, "SEMANTIC_THRESHOLD": str(cfg.threshold), "REDIS_URL": cfg.redis_url,
-        "LOG_LEVEL": "WARNING", **cfg.extra_env,
+        "LOG_LEVEL": "WARNING", "LIMITS_ENABLED": "false", **cfg.extra_env,
     }
     settings = load_settings(env)
     if cfg.provider == "mock":

@@ -1,6 +1,6 @@
 """Prometheus metrics. Labels are bounded (provider/model come from pricing.yaml);
 team IDs and prompts are deliberately NOT used as labels."""
-from prometheus_client import Counter, Histogram
+from prometheus_client import Counter, Gauge, Histogram
 
 REQUESTS = Counter(
     "gateway_requests_total", "Chat requests that reached a provider", ["provider", "model", "status"]
@@ -45,3 +45,13 @@ CLASSIFIER_LATENCY = Histogram(
     "gateway_classifier_latency_seconds", "Query classification overhead", ["classifier"],
     buckets=(0.00005, 0.0001, 0.00025, 0.0005, 0.001, 0.005, 0.01, 0.05),
 )
+
+# ---- reliability & usage controls (Phase 5) ----
+RETRIES = Counter("gateway_provider_retries_total", "Provider retries", ["provider", "kind"])
+FALLBACKS = Counter("gateway_fallbacks_total", "Fallbacks to another model after a provider failure", ["from_model", "to_model"])
+CIRCUIT_STATE = Gauge("gateway_circuit_breaker_state", "0=closed 1=half_open 2=open", ["provider"])
+RATE_LIMITED = Counter("gateway_rate_limit_violations_total", "Requests rejected by team rate limits", ["kind"])  # requests | tokens
+BUDGET_REJECTIONS = Counter("gateway_budget_rejections_total", "Requests rejected because the team budget is exhausted")
+BUDGET_WARNINGS = Counter("gateway_budget_warnings_total", "Budget warning thresholds crossed", ["threshold"])
+BUDGET_USED_RATIO = Gauge("gateway_team_budget_used_ratio", "Monthly budget used (configured teams only)", ["team"])
+LIMITS_ERRORS = Counter("gateway_limits_errors_total", "Limits backend errors (fail-open)", ["op"])

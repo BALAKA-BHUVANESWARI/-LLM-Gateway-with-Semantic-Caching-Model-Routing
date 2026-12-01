@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Callable, Protocol
 
 from ..config import ModelInfo, Pricing, RoutingConfig, TeamPolicy
 from ..errors import GatewayError
@@ -27,6 +27,7 @@ class RoutingDecision:
     tier: str
     reason: str
     classify_ms: float = 0.0
+    alternatives: tuple[str, ...] = ()   # fallback models, best first (auto-routed requests only)
 
     @property
     def label(self) -> str:
@@ -36,8 +37,11 @@ class RoutingDecision:
 class ModelRouter:
     def __init__(
         self, cfg: RoutingConfig, pricing: Pricing, available_providers: set[str],
-        ml: QueryClassifier | None = None,
+        ml: QueryClassifier | None = None, provider_ok: Callable[[str], bool] | None = None,
+        cross_tier_fallback: bool = False,
     ) -> None:
+        self.provider_ok = provider_ok
+        self.cross_tier_fallback = cross_tier_fallback
         self.cfg = cfg
         self.pricing = pricing
         self.available_providers = available_providers
@@ -92,6 +96,8 @@ class ModelRouter:
             (name, info) for name, info in self.pricing.models.items()
             if info.provider in self.available_providers and (allowed is None or name in allowed)
         ]
+        if self.provider_ok is not None:  # skip providers whose circuit is open (unless that leaves nothing)
+            usable = [(n, i) for n, i in usable if self.provider_ok(i.provider)] or usable
         real = [(n, i) for n, i in usable if not i.simulated]
         # mock models only take part in auto-routing when no real provider can serve the team
         return real or usable
@@ -125,9 +131,13 @@ class ModelRouter:
             if names:
                 if tier != wanted:
                     reason += f"; no {wanted} model available, degraded to {tier}"
+                alternatives = names[1:]
+                if self.cross_tier_fallback and tier == wanted:
+                    other = "cheap" if tier == "strong" else "strong"
+                    alternatives += self._order([(n, i) for n, i in pool if i.tier == other], policy.objective or "cost")
                 return RoutingDecision(
                     names[0], "auto", classification.classifier, classification.label, tier,
-                    f"{reason}; objective={policy.objective}", classify_ms,
+                    f"{reason}; objective={policy.objective}", classify_ms, tuple(alternatives),
                 )
         raise GatewayError(503, "no_routable_model", "No configured model is available for this team")
 

@@ -33,7 +33,7 @@ class MockSettings(BaseModel):
 class CacheSettings(BaseModel):
     enabled: bool = True
     semantic_enabled: bool = True
-    redis_url: str = "redis://localhost:6379"
+    redis_url: str = "redis://127.0.0.1:6379"
     prefix: str = "llmgw"
     version: str = "v1"  # bump to invalidate every cached entry
     ttl_s: int = 3600
@@ -56,6 +56,34 @@ class RoutingConfig(BaseModel):
     teams: dict[str, TeamPolicy] = Field(default_factory=dict)
 
 
+class ReliabilitySettings(BaseModel):
+    max_attempts: int = Field(default=3, ge=1)               # total tries per model (1 = no retries)
+    backoff_base_s: float = 0.5                              # delay = base * 2^(attempt-1), capped, +-jitter
+    backoff_max_s: float = 8.0
+    backoff_jitter: float = Field(default=0.2, ge=0, le=1)
+    max_retry_after_wait_s: float = 10.0                     # a longer Retry-After => stop retrying, fail over
+    retryable_kinds: list[str] = Field(default_factory=lambda: ["rate_limit", "timeout", "unavailable", "invalid_response"])
+    breaker_failure_threshold: int = Field(default=5, ge=1)  # consecutive retryable failures that open the circuit
+    breaker_open_s: float = 30.0
+    fallback_cross_tier: bool = False                        # allow cheap<->strong fallback (changes cost/quality)
+
+
+class TeamLimits(BaseModel):
+    """None = inherit from `default`; 0 = unlimited."""
+    requests_per_minute: int | None = None
+    burst_requests: int | None = None
+    tokens_per_minute: int | None = None
+    monthly_budget_usd: float | None = None
+
+
+class LimitsConfig(BaseModel):
+    default: TeamLimits = TeamLimits(requests_per_minute=60, tokens_per_minute=100_000, monthly_budget_usd=10.0)
+    warn_at: list[float] = Field(default_factory=lambda: [0.5, 0.8, 0.95])
+    default_output_tokens: int = 1024      # assumed output size when a request sets no max_tokens (reservations only)
+    strict_teams: bool = False             # True: only teams listed below may call the gateway
+    teams: dict[str, TeamLimits] = Field(default_factory=dict)
+
+
 class Settings(BaseModel):
     default_model: str = "mock-strong"
     pricing_file: Path = Path("config/pricing.yaml")
@@ -64,6 +92,9 @@ class Settings(BaseModel):
     mock: MockSettings = MockSettings()
     cache: CacheSettings = CacheSettings()
     routing_enabled: bool = True
+    limits_enabled: bool = True
+    limits_config: Path = Path("config/limits.yaml")
+    reliability: ReliabilitySettings = ReliabilitySettings()
     debug_headers: bool = False  # EVAL_DEBUG_HEADERS: expose X-Cache-Source-Id (evaluation only)
     routing_config: Path = Path("config/routing.yaml")
 
@@ -84,6 +115,18 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
     )
     s.routing_enabled = env.get("ROUTING_ENABLED", "true").lower() in ("1", "true", "yes")
     s.debug_headers = env.get("EVAL_DEBUG_HEADERS", "false").lower() in ("1", "true", "yes")
+    s.limits_enabled = env.get("LIMITS_ENABLED", "true").lower() in ("1", "true", "yes")
+    s.limits_config = Path(env.get("LIMITS_CONFIG", s.limits_config))
+    rel = s.reliability
+    rel.max_attempts = int(env.get("RETRY_MAX_ATTEMPTS", rel.max_attempts))
+    rel.backoff_base_s = float(env.get("RETRY_BACKOFF_BASE_S", rel.backoff_base_s))
+    rel.backoff_max_s = float(env.get("RETRY_BACKOFF_MAX_S", rel.backoff_max_s))
+    rel.max_retry_after_wait_s = float(env.get("RETRY_MAX_AFTER_WAIT_S", rel.max_retry_after_wait_s))
+    if env.get("RETRYABLE_KINDS"):
+        rel.retryable_kinds = [k.strip() for k in env["RETRYABLE_KINDS"].split(",") if k.strip()]
+    rel.breaker_failure_threshold = int(env.get("BREAKER_FAILURE_THRESHOLD", rel.breaker_failure_threshold))
+    rel.breaker_open_s = float(env.get("BREAKER_OPEN_S", rel.breaker_open_s))
+    rel.fallback_cross_tier = env.get("FALLBACK_CROSS_TIER", "false").lower() in ("1", "true", "yes")
     s.routing_config = Path(env.get("ROUTING_CONFIG", s.routing_config))
     c = s.cache
     c.enabled = env.get("CACHE_ENABLED", "true").lower() in ("1", "true", "yes")
@@ -140,3 +183,8 @@ def load_routing(path: Path, env: Mapping[str, str] | None = None) -> RoutingCon
     if env.get("ROUTING_CLASSIFIER"):
         cfg.classifier = env["ROUTING_CLASSIFIER"]  # type: ignore[assignment]
     return cfg
+
+
+def load_limits(path: Path) -> LimitsConfig:
+    p = Path(path)
+    return LimitsConfig.model_validate(yaml.safe_load(p.read_text(encoding="utf-8")) or {}) if p.exists() else LimitsConfig()
