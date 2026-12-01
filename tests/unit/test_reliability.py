@@ -194,3 +194,22 @@ def test_http_404_is_classified_as_model_unavailable():
     e = error_from_http("gemini", 404, {}, '{"error":{"message":"model no longer available to new users"}}')
     assert e.kind == "model_unavailable" and not e.retryable and e.status_code == 404
     assert error_from_http("x", 400, {}, "").kind == "bad_request" and error_from_http("x", 401, {}, "").kind == "auth"
+
+
+async def test_rate_limits_do_not_trip_the_circuit_breaker():
+    rel, clock = make(max_attempts=1, breaker_failure_threshold=2)
+    p = Scripted([err("rate_limit", retry_after=60.0)] * 6)
+    for _ in range(6):
+        with pytest.raises(ProviderError):
+            await rel.call(p, REQ, "m")
+    assert p.calls == 6                                                 # the provider was still asked every time (never fast-failed)
+    assert rel.breaker("p").state == "closed" and rel.breaker("p").failures == 0 and rel.available("p")
+
+
+async def test_real_failures_still_trip_the_breaker_after_rate_limits():
+    rel, clock = make(max_attempts=1, breaker_failure_threshold=2)
+    p = Scripted([err("rate_limit")] * 3 + [err("timeout")] * 2)
+    for _ in range(5):
+        with pytest.raises(ProviderError):
+            await rel.call(p, REQ, "m")
+    assert rel.breaker("p").state == "open"                             # only the two timeouts counted

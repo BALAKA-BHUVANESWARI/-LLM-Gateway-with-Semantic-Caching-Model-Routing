@@ -9,7 +9,7 @@ from typing import Awaitable, Callable
 
 from .. import metrics
 from ..config import ReliabilitySettings
-from ..errors import CIRCUIT_OPEN, MODEL_UNAVAILABLE, ProviderError
+from ..errors import CIRCUIT_OPEN, MODEL_UNAVAILABLE, RATE_LIMIT, ProviderError
 from ..providers.base import Completion, LLMProvider
 from ..schemas.chat import ChatCompletionRequest
 
@@ -49,6 +49,11 @@ class CircuitBreaker:
 
     def record_success(self) -> None:
         self.state, self.failures, self._probing = "closed", 0, False
+
+    def record_neutral(self) -> None:
+        """The provider answered but told us to slow down (429): not evidence of ill health, so no failure is counted
+        (a half-open probe slot is released without closing or re-opening the circuit)."""
+        self._probing = False
 
     def record_failure(self) -> None:
         self._probing = False
@@ -125,7 +130,10 @@ class Reliability:
                     br.record_success()          # the provider answered; the request was the problem
                     self._set_state(provider.name, br)
                     raise
-                br.record_failure()
+                if exc.kind == RATE_LIMIT:
+                    br.record_neutral()      # Retry-After already tells callers when to come back
+                else:
+                    br.record_failure()
                 self._set_state(provider.name, br)
                 last = exc
                 log.warning("provider_failure", extra={"fields": {

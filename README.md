@@ -170,6 +170,12 @@ context cases and 10 system-prompt variants. A debug-only header (`EVAL_DEBUG_HE
 cache hit was served from, so false hits are judged against ground-truth groups. Full results: **`eval/reports/report.md`**
 (threshold 0.92) and `eval/reports/threshold_0.96/report.md`; sweep data and plot: `threshold_sweep.csv/png`.
 
+**Real runs on a rate-limited (free-tier) account.** Groq's tokens-per-minute limit is checked against the prompt plus the *requested* `max_tokens`, not the
+tokens actually used. With 8,000 TPM and `--max-tokens 2048` that is only ~3 requests per minute whatever the answers' real length, so a 64-request mode takes ~20 minutes.
+Ways to cut that: a lower `--max-tokens` (but reasoning models spend it on hidden thinking, so too low truncates answers), `GROQ_REASONING_EFFORT=low` in `.env`
+(fewer thinking tokens; untested against Groq: remove it if you see a 400), a smaller `--subset`, or a paid tier. Keep every setting identical across the four modes,
+check the `Errors` row of the report (a mode with many failed requests is not comparable), and use `--reuse-raw` to avoid repeating finished modes. A progress line is printed every 10 requests.
+
 **What this run is, and is not.** It used the *mock provider*: costs are simulated (~4 chars/token, mock price rows) and provider
 latency is a configured assumption (cheap 50 ms, strong 150 ms). Measured for real: cache and false-hit behaviour (real
 MiniLM + Redis vector search), routing decisions, cache/embedding overhead. **Not measured here (no API key): answer quality
@@ -210,7 +216,7 @@ returned immediately: never retried, never failed over. One special case: HTTP 4
 `/models` list still shows it) is never retried either, but an *auto-routed* request falls back to another model, routing avoids that model for 10 minutes, and a
 *named* model returns a clear `502 model_unavailable` pointing at `scripts/list_models.py`.
 
-**Circuit breaker** (per provider): opens after `BREAKER_FAILURE_THRESHOLD` (5) consecutive retryable failures, rejects instantly for `BREAKER_OPEN_S` (30 s),
+**Circuit breaker** (per provider): opens after `BREAKER_FAILURE_THRESHOLD` (5) consecutive retryable *health* failures (timeouts, 5xx, bad responses; **429 rate limits do not count**: they are a capacity signal, and counting them made a healthy-but-throttled provider look dead), rejects instantly for `BREAKER_OPEN_S` (30 s),
 then allows one half-open probe. Routing skips providers whose circuit is open; state is in `/health/providers` and `gateway_circuit_breaker_state`.
 
 **Fallback:** only for auto-routed requests, to the next-best model of the same tier (cost/latency order). A model named by the client (body or

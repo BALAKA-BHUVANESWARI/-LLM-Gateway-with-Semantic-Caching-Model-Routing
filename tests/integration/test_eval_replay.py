@@ -108,3 +108,22 @@ def test_benchmark_honours_a_personal_routing_config(tmp_path, monkeypatch):
     monkeypatch.setenv("ROUTING_CONFIG", str(cfg_file))
     app, _, _ = build_app("router_only", RunConfig(embedder=FakeEmbedder()))
     assert app.state.gateway.router.cfg.default.allowed_models == ["mock-cheap"]   # not silently the shared default
+
+
+def test_client_waits_out_retry_after_on_429_and_on_open_circuit_503(monkeypatch):
+    import httpx
+    from eval import replay
+
+    waits = []
+
+    async def fake_sleep(s):
+        waits.append(s)
+
+    monkeypatch.setattr(replay.asyncio, "sleep", fake_sleep)
+    answers = iter([httpx.Response(429, headers={"retry-after": "7"}), httpx.Response(503, headers={"retry-after": "3"}),
+                    httpx.Response(503), httpx.Response(200, json={"ok": 1})])
+    client = httpx.AsyncClient(transport=httpx.MockTransport(lambda req: next(answers)), base_url="http://x")
+    cfg = RunConfig(provider="real")
+    item = {"messages": [{"role": "user", "content": "hi"}]}
+    r, _, retries = asyncio.run(replay._send(client, item, cfg))
+    assert r.status_code == 503 and retries == 2 and waits == [7.0, 3.0]    # a 503 WITHOUT Retry-After (e.g. misconfiguration) is not retried
