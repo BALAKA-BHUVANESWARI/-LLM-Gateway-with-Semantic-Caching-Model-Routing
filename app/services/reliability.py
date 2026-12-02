@@ -5,12 +5,12 @@ import asyncio
 import logging
 import random
 import time
-from typing import Awaitable, Callable
+from typing import AsyncIterator, Awaitable, Callable
 
 from .. import metrics
 from ..config import ReliabilitySettings
-from ..errors import CIRCUIT_OPEN, MODEL_UNAVAILABLE, RATE_LIMIT, ProviderError
-from ..providers.base import Completion, LLMProvider
+from ..errors import CIRCUIT_OPEN, INVALID_RESPONSE, MODEL_UNAVAILABLE, RATE_LIMIT, ProviderError
+from ..providers.base import Completion, LLMProvider, StreamChunk
 from ..schemas.chat import ChatCompletionRequest
 
 log = logging.getLogger("gateway.reliability")
@@ -114,6 +114,34 @@ class Reliability:
         self, provider: LLMProvider, request: ChatCompletionRequest, model: str, team: str = ""
     ) -> tuple[Completion, float, int]:
         """Returns (completion, latency_ms of the successful attempt, attempts used)."""
+        return await self._run(provider, model, team, lambda: provider.complete(request, model))
+
+    async def open_stream(
+        self, provider: LLMProvider, request: ChatCompletionRequest, model: str, team: str = ""
+    ) -> tuple[StreamChunk, AsyncIterator[StreamChunk], float, int]:
+        """Open a stream and wait for its first chunk. Retries (with backoff and the circuit breaker) apply only up
+        to this point: once the client has been sent bytes, a retry could duplicate or reorder text, so later
+        failures are reported to the caller instead. Returns (first_chunk, rest_of_stream, ms_to_first_chunk, attempts)."""
+        async def first():
+            agen = provider.stream(request, model).__aiter__()
+            try:
+                chunk = await agen.__anext__()
+            except StopAsyncIteration:
+                raise ProviderError(provider.name, "stream produced no output", kind=INVALID_RESPONSE, retryable=True) from None
+            except BaseException:
+                await agen.aclose()
+                raise
+            return chunk, agen
+        (chunk, agen), ms, attempts = await self._run(provider, model, team, first)
+        return chunk, agen, ms, attempts
+
+    def record_stream_failure(self, provider: str) -> None:
+        """A stream that broke after it had started: count it against the provider's health (429s excluded)."""
+        br = self.breaker(provider)
+        br.record_failure()
+        self._set_state(provider, br)
+
+    async def _run(self, provider: LLMProvider, model: str, team: str, op: Callable[[], Awaitable]) -> tuple:
         br = self.breaker(provider.name)
         last: ProviderError | None = None
         for attempt in range(1, self.cfg.max_attempts + 1):
@@ -123,7 +151,7 @@ class Reliability:
                                     retryable=True, retry_after=br.remaining_open_s() or None)
             start = time.perf_counter()
             try:
-                completion = await provider.complete(request, model)
+                result = await op()
             except ProviderError as exc:
                 metrics.PROVIDER_ERRORS.labels(provider.name, exc.kind).inc()
                 if not self.is_retryable(exc):
@@ -153,6 +181,6 @@ class Reliability:
                 continue
             br.record_success()
             self._set_state(provider.name, br)
-            return completion, (time.perf_counter() - start) * 1000, attempt
+            return result, (time.perf_counter() - start) * 1000, attempt
         assert last is not None
         raise last

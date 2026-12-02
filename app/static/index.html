@@ -30,6 +30,7 @@ form{display:flex;gap:10px;padding:14px;border-top:1px solid var(--bd)}form text
 <label>Max tokens (blank = default)</label><input id="maxt" type="number" min="1" placeholder="default">
 <label>System prompt (optional)</label><textarea id="sys" rows="2"></textarea>
 <div class="row" style="margin-top:10px"><input type="checkbox" id="bypass"><label for="bypass">Bypass cache (X-Cache-Bypass)</label></div>
+<div class="row" style="margin-top:6px"><input type="checkbox" id="stream" checked><label for="stream">Stream the answer (SSE)</label></div>
 <div class="row" style="margin-top:6px"><input type="checkbox" id="multi"><label for="multi">Keep conversation (multi-turn)</label></div>
 <h2>Team usage</h2><pre id="usage" class="small">-</pre>
 <button class="sec" id="ru" type="button" style="margin-top:6px">Refresh usage</button>
@@ -54,15 +55,31 @@ $('f').onsubmit=async e=>{e.preventDefault();const text=$('q').value.trim();if(!
  const body={messages:msgs,temperature:parseFloat($('temp').value||'0')};const m=$('model').value;if(m!=='auto')body.model=m;if($('maxt').value)body.max_tokens=parseInt($('maxt').value);
  const headers={'Content-Type':'application/json','X-Team-Id':team()};if($('bypass').checked)headers['X-Cache-Bypass']='true';
  $('send').disabled=true;const t0=performance.now();const d=add('a','...');
- try{const r=await fetch('/v1/chat/completions',{method:'POST',headers,body:JSON.stringify(body)});const ms=Math.round(performance.now()-t0);const j=await r.json();const b=d.firstChild;
+ const stream=$('stream').checked;if(stream){body.stream=true;body.stream_options={include_usage:true}}
+ try{const r=await fetch('/v1/chat/completions',{method:'POST',headers,body:JSON.stringify(body)});const b=d.firstChild;
   const meta=document.createElement('div');meta.className='meta';
-  if(r.ok){const ans=j.choices[0].message.content;b.textContent=ans;if($('multi').checked){history.push({role:'user',content:text},{role:'assistant',content:ans})}
-   const c=r.headers.get('X-Cache')||'';meta.append(chip('cache: '+c,c.startsWith('HIT')?'hit':'miss'));
-   const sim=r.headers.get('X-Cache-Similarity');if(sim)meta.append(chip('similarity '+sim));
-   meta.append(chip('model: '+(r.headers.get('X-Model-Used')||'?')),chip('route: '+(r.headers.get('X-Routing-Decision')||'?')),chip('cost $'+(r.headers.get('X-Estimated-Cost-USD')||'0')),chip(ms+' ms'));
-   const fb=r.headers.get('X-Fallback-From');if(fb)meta.append(chip('fallback from '+fb,'miss'));const bw=r.headers.get('X-Budget-Warning');if(bw)meta.append(chip('budget: '+bw,'miss'))}
-  else{b.classList.add('err');b.textContent='HTTP '+r.status+': '+((j.error&&j.error.message)||JSON.stringify(j));const ra=r.headers.get('Retry-After');if(ra)meta.append(chip('Retry-After '+ra+'s'));meta.append(chip((j.error&&j.error.code)||'error'))}
-  d.appendChild(meta)}catch(err){d.firstChild.classList.add('err');d.firstChild.textContent='Network error: '+err}
+  if(!r.ok){const j=await r.json();b.classList.add('err');b.textContent='HTTP '+r.status+': '+((j.error&&j.error.message)||JSON.stringify(j));const ra=r.headers.get('Retry-After');if(ra)meta.append(chip('Retry-After '+ra+'s'));meta.append(chip((j.error&&j.error.code)||'error'));d.appendChild(meta)}
+  else{let ans='',usageInfo=null,finish='',t1=null,errMsg=null,tools={};
+   const finishUp=()=>{const ms=Math.round(performance.now()-t0);const c=r.headers.get('X-Cache')||'';
+    meta.append(chip('cache: '+c,c.startsWith('HIT')?'hit':'miss'));const sim=r.headers.get('X-Cache-Similarity');if(sim)meta.append(chip('similarity '+sim));
+    meta.append(chip('model: '+(r.headers.get('X-Model-Used')||'?')),chip('route: '+(r.headers.get('X-Routing-Decision')||'?')));
+    const cost=r.headers.get('X-Estimated-Cost-USD');if(cost)meta.append(chip('cost $'+cost));
+    if(usageInfo)meta.append(chip(usageInfo.prompt_tokens+' in / '+usageInfo.completion_tokens+' out tokens'));
+    if(finish)meta.append(chip('finish: '+finish));if(stream&&t1!==null)meta.append(chip('first token '+t1+' ms'));meta.append(chip(ms+' ms'));
+    const fb=r.headers.get('X-Fallback-From');if(fb)meta.append(chip('fallback from '+fb,'miss'));const bw=r.headers.get('X-Budget-Warning');if(bw)meta.append(chip('budget: '+bw,'miss'));
+    d.appendChild(meta);if($('multi').checked&&ans&&!errMsg){history.push({role:'user',content:text},{role:'assistant',content:ans})}};
+   if(!stream){const j=await r.json();ans=j.choices[0].message.content||'';finish=j.choices[0].finish_reason;usageInfo=j.usage;b.textContent=ans||JSON.stringify(j.choices[0].message.tool_calls||'');finishUp()}
+   else{b.textContent='';const rd=r.body.getReader(),dec=new TextDecoder();let buf='';
+    for(;;){const {done,value}=await rd.read();if(done)break;buf+=dec.decode(value,{stream:true});let i;
+     while((i=buf.indexOf('\n\n'))>=0){const ev=buf.slice(0,i).trim();buf=buf.slice(i+2);if(!ev.startsWith('data:'))continue;const pl=ev.slice(5).trim();if(pl==='[DONE]')continue;
+      let o;try{o=JSON.parse(pl)}catch(e){continue}
+      if(o.error){errMsg=o.error.message;b.classList.add('err');b.textContent+=(ans?'\n':'')+'[stream error: '+o.error.message+']';continue}
+      if(o.usage)usageInfo=o.usage;const ch=(o.choices||[])[0];if(!ch)continue;
+      if(ch.delta.content){if(t1===null)t1=Math.round(performance.now()-t0);ans+=ch.delta.content;b.textContent=ans}
+      for(const tc of ch.delta.tool_calls||[]){const k=tools[tc.index]=tools[tc.index]||{name:'',args:''};k.name+=(tc.function&&tc.function.name)||'';k.args+=(tc.function&&tc.function.arguments)||''}
+      if(ch.finish_reason)finish=ch.finish_reason;log.scrollTop=log.scrollHeight}}
+    const tl=Object.values(tools);if(tl.length)b.textContent=(ans?ans+'\n':'')+tl.map(t=>'tool call: '+t.name+'('+t.args+')').join('\n');
+    finishUp()}}}catch(err){d.firstChild.classList.add('err');d.firstChild.textContent='Network error: '+err}
  $('send').disabled=false;usage()};
 $('q').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();$('f').requestSubmit()}});
 models();usage();

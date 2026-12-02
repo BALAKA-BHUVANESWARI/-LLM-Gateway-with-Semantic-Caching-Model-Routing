@@ -29,10 +29,10 @@ def test_unknown_model_400(make_client):
 
 def test_unsupported_parameters_rejected_not_ignored(make_client):
     c = make_client()
-    r = c.post(URL, json={**BODY, "tools": []})
-    assert r.status_code == 400 and "unsupported parameter 'tools'" in r.json()["error"]["message"]
-    r = c.post(URL, json={**BODY, "stream": True})
-    assert r.status_code == 400 and "stream" in r.json()["error"]["message"]
+    r = c.post(URL, json={**BODY, "logit_bias": {}})
+    assert r.status_code == 400 and "unsupported parameter 'logit_bias'" in r.json()["error"]["message"]
+    r = c.post(URL, json={**BODY, "tool_choice": "auto"})   # tools are supported now, but tool_choice needs tools
+    assert r.status_code == 400 and "tool_choice requires tools" in r.json()["error"]["message"]
     assert c.post(URL, json={**BODY, "temperature": 5}).status_code == 400
     assert c.post(URL, json={"model": "mock-cheap", "messages": []}).status_code == 400
 

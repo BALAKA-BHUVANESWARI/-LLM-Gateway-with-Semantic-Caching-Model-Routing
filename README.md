@@ -3,8 +3,8 @@
 OpenAI-compatible gateway in front of multiple LLM providers, built in seven phases.
 The full README (architecture, results, interview notes) is written in Phase 7.
 
-**Status: Phase 1 complete** — basic proxy, providers, cost tracking, logging, `/metrics`, Docker.
-Caching, routing, evaluation, reliability and Grafana come in later phases.
+**Status: Phases 1-6 and 8 complete** — proxy, providers, caching, routing, evaluation, reliability/limits, monitoring, and
+streaming + tool calling. Phases 9-11 (advanced routing, security/multi-tenancy, advanced evaluation) are planned.
 
 ## Run locally
 
@@ -82,8 +82,10 @@ curl http://localhost:8010/v1/chat/completions -H "Content-Type: application/jso
   -d '{"model":"mock-cheap","messages":[{"role":"user","content":"What is the capital of France?"}]}'
 ```
 
+Open **http://localhost:8010/ui** for a small chat playground (model picker, streaming toggle, per-answer cache/model/cost chips).
+
 Response headers: `X-Cache` (`HIT-EXACT` | `HIT-SEMANTIC` | `MISS`), `X-Cache-Similarity` (semantic hits), `X-Model-Used`, `X-Estimated-Cost-USD`,
-`X-Routing-Decision` (`classifier:complexity:source`, or `cache`), `X-Cost-Type` (`simulated` | `estimated`). Unsupported parameters (e.g. `tools`, `stream=true`)
+`X-Routing-Decision` (`classifier:complexity:source`, or `cache`), `X-Cost-Type` (`simulated` | `estimated`). Unsupported parameters (e.g. `logit_bias`, `n`)
 return HTTP 400 instead of being ignored. Other endpoints: `/health`, `/health/providers`, `/v1/models`, `/metrics`.
 
 Provider errors map to: 429 (rate limit, with `Retry-After`), 504 (timeout), 502 (unavailable / bad
@@ -240,6 +242,26 @@ Notes: the limits fail **open** if Redis is down (logged, `gateway_limits_errors
 amount its real cost exceeds its reservation (only when output exceeds `max_tokens`/the 1024 default estimate). Rate-limit state lives in Redis under a separate
 `<prefix>-limits:` namespace, so `DELETE /v1/cache` never resets it. On Windows use `127.0.0.1` rather than `localhost` for Redis (IPv6 resolution stalled connections ~2 s).
 
+## Streaming and tool calling (Phase 8)
+
+**Streaming** (`"stream": true`) returns OpenAI-compatible Server-Sent Events: a `chat.completion.chunk` per increment (first chunk carries `role`), a final chunk with
+`finish_reason`, optionally a usage chunk (`"stream_options": {"include_usage": true}`), then `data: [DONE]`. Retries, the circuit breaker and same-tier fallback work
+exactly as for normal calls **until the first chunk arrives**, so those failures are still ordinary JSON HTTP errors (400/429/502/...). After the first byte the status is
+already 200 and retrying could duplicate text, so a provider failure mid-stream is sent in-band as `data: {"error": {...}}` followed by `[DONE]`; the text already delivered
+stays (no fake `stop`), the failure counts against the provider's circuit breaker, and the request is still billed for the tokens that ran (reservations are settled in a
+`finally`, also when the client disconnects). Streams never read or write the cache (`X-Cache: BYPASS`): a cached answer cannot replay chunking and a half-delivered answer
+must never be stored. Cost headers are omitted for streams (unknown until the end); request `include_usage` for token counts.
+
+**Tool calling** uses the OpenAI format (`tools`, `tool_choice` = `none|auto|required|{function}`, assistant `tool_calls`, `role: "tool"` results) and works with and without
+streaming. OpenAI/Groq are passed through; **Gemini** and **Anthropic** are translated (`functionDeclarations` / `tool_use`+`tool_result` blocks, consecutive results merged into one turn,
+unsupported JSON-schema keys stripped for Gemini). Gemini 3 requires each function call's *thought signature* to be sent back, so the gateway carries it inside the tool-call `id`
+(`call_<random>.<signature>`): clients must echo ids unchanged, which every OpenAI client does. Requests involving tools are never cached (same reasoning as above).
+Mock provider: with `tools` it deterministically calls the first (or forced) tool; `MOCK_STREAM_FAIL_AFTER=N` breaks a stream after N chunks to test partial responses.
+
+**Verified live:** Groq `gpt-oss-20b` (stream, tool call, streamed tool call, tool-result round trip) through the gateway; Gemini `gemini-3.5-flash-lite` through the adapter. **Not verified live:**
+Anthropic and OpenAI (no keys): their translation is covered by unit tests against canned responses written from the provider docs, so treat them as untested against the real APIs.
+Limits: one choice (`n=1`), text-only content, tool *execution* is the client's job (the gateway only relays calls).
+
 ## Tests
 
 Cache tests need Redis Stack: `docker compose up -d redis` (they skip automatically if it is unreachable).
@@ -251,4 +273,4 @@ No real API calls are made (httpx `MockTransport` + the mock provider).
 
 ## Current limitations
 
-Streaming and tool calls are rejected with 400; message content must be text. The limits and breaker state are per-Redis / per-process respectively (breaker state is in-memory, so each gateway process has its own).
+Message content must be text (no images/audio); one choice per request; cached answers are never streamed. The limits and breaker state are per-Redis / per-process respectively (breaker state is in-memory, so each gateway process has its own).

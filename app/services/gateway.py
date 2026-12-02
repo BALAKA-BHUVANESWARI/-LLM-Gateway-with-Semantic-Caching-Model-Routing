@@ -6,8 +6,11 @@ token reservation -> for each candidate model: budget reservation -> provider ca
 """
 from __future__ import annotations
 
+import json
 import logging
-from dataclasses import dataclass
+import time
+from dataclasses import dataclass, field
+from typing import AsyncIterator
 
 from .. import metrics
 from ..cache.policy import check_eligibility, request_fingerprint
@@ -24,9 +27,9 @@ from ..errors import (
     ProviderError,
 )
 from ..providers import LLMProvider
-from ..providers.base import Completion, estimate_tokens
+from ..providers.base import Completion, StreamChunk, estimate_tokens
 from ..routing.router import AUTO_ALIASES, ModelRouter, RoutingDecision
-from ..schemas.chat import ChatCompletionRequest, ChatCompletionResponse, Choice, ResponseMessage, Usage
+from ..schemas.chat import ChatCompletionRequest, ChatCompletionResponse, Choice, ResponseMessage, ToolCall, Usage
 from .cost import Cost, calculate_cost
 from .limits import BudgetStatus, LimitService, RateInfo, estimate_worst_case_usd
 from .reliability import Reliability
@@ -49,6 +52,33 @@ class GatewayResult:
     rate: RateInfo | None = None
     budget: BudgetStatus | None = None
     fallback_from: str | None = None   # model that failed before this one answered
+    attempts: int = 1
+
+
+def _estimate_input(request: ChatCompletionRequest) -> int:
+    n = sum(estimate_tokens(m.content) + sum(estimate_tokens(tc.function.arguments) for tc in (m.tool_calls or []))
+            for m in request.messages)
+    if request.tools:   # tool definitions are sent to the model, so they count as input
+        n += estimate_tokens(json.dumps([t.model_dump(exclude_none=True) for t in request.tools]))
+    return n
+
+
+def _response_message(completion: Completion) -> ResponseMessage:
+    calls = [ToolCall.model_validate(tc) for tc in completion.tool_calls] if completion.tool_calls else None
+    return ResponseMessage(content=completion.content or (None if calls else ""), tool_calls=calls)
+
+
+@dataclass
+class StreamSession:
+    """A stream that has produced its first chunk. Headers are known now; cost and usage only at the end."""
+    model: str
+    provider: str
+    routing: str
+    cache: str
+    first: StreamChunk
+    rest: AsyncIterator[StreamChunk]
+    rate: RateInfo | None = None
+    fallback_from: str | None = None
     attempts: int = 1
 
 
@@ -146,7 +176,7 @@ class GatewayService:
         # Only auto-routed requests may fall back; a client that named a model gets that model or an error.
         candidates = [decision.model] + (list(decision.alternatives) if decision.source == "auto" else [])
 
-        est_in = sum(estimate_tokens(m.content) for m in request.messages)
+        est_in = _estimate_input(request)
         est_out = request.max_tokens or (self.limits.cfg.default_output_tokens if self.limits else 1024)
         token_ticket = await self.limits.reserve_tokens(team_id, est_in + est_out) if self.limits else None
         try:
@@ -192,12 +222,78 @@ class GatewayService:
 
         response = ChatCompletionResponse(
             model=model,
-            choices=[Choice(message=ResponseMessage(content=completion.content), finish_reason=completion.finish_reason)],
+            choices=[Choice(message=_response_message(completion), finish_reason=completion.finish_reason)],
             usage=Usage(prompt_tokens=completion.prompt_tokens, completion_tokens=completion.completion_tokens,
                         total_tokens=completion.prompt_tokens + completion.completion_tokens),
         )
         return GatewayResult(response, info.provider, model, cost, latency_ms, routing=decision.label,
                              rate=rate, budget=budget, fallback_from=fallback_from, attempts=attempts)
+
+    # ------------------------------------------------------------------------------------------
+    async def start_stream(self, request: ChatCompletionRequest, team_id: str,
+                           model_override: str | None = None) -> tuple[StreamSession, "StreamFinisher"]:
+        """Same checks, routing, limits, retries and fallback as chat(), but returns once the provider has sent
+        its first chunk, so every failure up to then is still a normal HTTP error. Streams never touch the cache."""
+        explicit = self._explicit_model(request, model_override)
+        if explicit:
+            model, _ = explicit
+            if self.router is not None:
+                self.router.check_allowed(model, team_id)
+            elif model not in self.pricing.models:
+                raise GatewayError(400, "model_not_found",
+                                   f"Model '{model}' is not configured. Available: {sorted(self.pricing.models)}",
+                                   error_type="invalid_request_error")
+        rate = None
+        if self.limits is not None:
+            self.limits.check_team(team_id)
+            rate = await self.limits.check_request(team_id)
+        if self.cache is not None:
+            metrics.CACHE_RESULTS.labels("ineligible").inc()
+            metrics.CACHE_INELIGIBLE.labels("streaming").inc()
+
+        decision = self._decide(request, team_id, explicit)
+        candidates = [decision.model] + (list(decision.alternatives) if decision.source == "auto" else [])
+        est_in = _estimate_input(request)
+        est_out = request.max_tokens or (self.limits.cfg.default_output_tokens if self.limits else 1024)
+        token_ticket = await self.limits.reserve_tokens(team_id, est_in + est_out) if self.limits else None
+        try:
+            first, rest, model, attempts, ms, fallback_from, budget_ticket = await self._open_candidates(
+                request, team_id, candidates, est_in, est_out)
+        except BaseException:
+            if self.limits and token_ticket:
+                await self.limits.settle_tokens(token_ticket, None)
+            raise
+        info = self.pricing.models[model]
+        session = StreamSession(model, info.provider, decision.label, "BYPASS", first, rest, rate, fallback_from, attempts)
+        return session, StreamFinisher(self, request, team_id, session, token_ticket, budget_ticket, est_in, ms)
+
+    async def _open_candidates(self, request, team_id: str, candidates: list[str], est_in: int, est_out: int):
+        last_exc: ProviderError | None = None
+        failed_model: str | None = None
+        for idx, model in enumerate(candidates):
+            info = self.pricing.models[model]
+            provider = self.providers.get(info.provider)
+            if provider is None:
+                raise GatewayError(503, "provider_not_configured",
+                                   f"Provider '{info.provider}' is not configured: set {PROVIDER_ENDPOINTS[info.provider][0]}")
+            ticket = await self.limits.reserve_budget(team_id, estimate_worst_case_usd(info, est_in, est_out)) if self.limits else None
+            try:
+                first, rest, ms, attempts = await self.reliability.open_stream(provider, request, model, team_id)
+            except ProviderError as exc:
+                if self.limits and ticket:
+                    await self.limits.release_budget(ticket)
+                metrics.REQUESTS.labels(info.provider, model, "error").inc()
+                if exc.kind == MODEL_UNAVAILABLE:
+                    self.reliability.mark_model_unavailable(model)
+                if not self.reliability.can_fall_back(exc):
+                    raise _to_gateway_error(exc) from None
+                last_exc, failed_model = exc, failed_model or model
+                if idx + 1 < len(candidates):
+                    metrics.FALLBACKS.labels(model, candidates[idx + 1]).inc()
+                continue
+            return first, rest, model, attempts, ms, failed_model, ticket
+        assert last_exc is not None
+        raise _to_gateway_error(last_exc) from None
 
     # ------------------------------------------------------------------------------------------
     def _decide(self, request, team_id: str, explicit) -> RoutingDecision:
@@ -283,3 +379,67 @@ class GatewayService:
             cache=f"HIT-{kind.upper()}", routing="cache", similarity=lookup.similarity, saved_usd=e.cost_usd,
             source_id=e.source_id,
         )
+
+
+class StreamFinisher:
+    """Drives an open stream to the end and settles it. `events()` yields neutral dicts:
+    {"chunk": StreamChunk} for each increment, then exactly one of {"done": usage-info} or {"error": ProviderError}.
+    Reservations are settled in `finally`, so a client that disconnects mid-stream is still billed for what ran."""
+
+    def __init__(self, gw: GatewayService, request, team_id, session: StreamSession, token_ticket, budget_ticket,
+                 est_in: int, first_ms: float) -> None:
+        self.gw, self.request, self.team, self.s = gw, request, team_id, session
+        self.token_ticket, self.budget_ticket, self.est_in, self.first_ms = token_ticket, budget_ticket, est_in, first_ms
+        self.started = time.perf_counter()
+
+    async def events(self):
+        gw, s = self.gw, self.s
+        text_len, usage, finish, err, n_chunks = 0, None, None, None, 0
+        t0 = time.perf_counter()
+        try:
+            chunk = s.first
+            while True:
+                n_chunks += 1
+                text_len += len(chunk.content)
+                if chunk.usage:
+                    usage = chunk.usage
+                finish = chunk.finish_reason or finish
+                yield {"chunk": chunk}
+                try:
+                    chunk = await s.rest.__anext__()
+                except StopAsyncIteration:
+                    break
+        except ProviderError as exc:
+            err = exc
+            if exc.kind != RATE_LIMIT:
+                gw.reliability.record_stream_failure(s.provider)
+            log.warning("stream_failed", extra={"fields": {
+                "team": self.team, "provider": s.provider, "model": s.model, "error_kind": exc.kind, "chunks_sent": n_chunks}})
+            yield {"error": _to_gateway_error(exc)}
+        finally:
+            await s.rest.aclose()
+            await self._settle(usage, text_len, finish, err, (time.perf_counter() - t0) * 1000 + self.first_ms)
+        if err is None:
+            yield {"done": usage}
+
+    async def _settle(self, usage, text_len: int, finish, err, latency_ms: float) -> None:
+        gw, s = self.gw, self.s
+        info = gw.pricing.models[s.model]
+        prompt, out = usage if usage else (self.est_in, max(1, text_len // 4) if text_len else 0)
+        cost = calculate_cost(info, prompt, out)
+        if gw.limits:
+            await gw.limits.settle_tokens(self.token_ticket, prompt + out)
+            await gw.limits.settle_budget(self.team, self.budget_ticket, cost.total_usd)
+        status = "success" if err is None and finish else "error"
+        metrics.REQUESTS.labels(info.provider, s.model, status).inc()
+        if status == "success" and gw.router is not None:
+            gw.router.record_latency(s.model, latency_ms)
+        metrics.LLM_LATENCY.labels(info.provider, s.model).observe(latency_ms / 1000)
+        metrics.TOKENS.labels(s.model, "input").inc(prompt)
+        metrics.TOKENS.labels(s.model, "output").inc(out)
+        metrics.COST_USD.labels(s.model, str(cost.simulated).lower()).inc(cost.total_usd)
+        log.info("llm_stream", extra={"fields": {
+            "team": self.team, "provider": info.provider, "model": s.model, "attempts": s.attempts,
+            "fallback_from": s.fallback_from, "input_tokens": prompt, "output_tokens": out,
+            "usage_reported": usage is not None, "finish": finish, "completed": status == "success",
+            "cost_usd": round(cost.total_usd, 8), "latency_ms": round(latency_ms, 2)}})

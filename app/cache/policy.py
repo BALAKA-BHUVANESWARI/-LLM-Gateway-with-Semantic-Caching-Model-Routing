@@ -37,8 +37,13 @@ class Eligibility:
 
 
 def check_eligibility(request: ChatCompletionRequest, cfg: CacheSettings) -> Eligibility:
-    """Conservative: when unsure, do not cache. Tool-call requests and streaming are already
-    rejected at validation time in this phase, so they can never reach the cache."""
+    """Conservative: when unsure, do not cache. Streaming and anything involving tools are never cached: a
+    cached answer cannot replay a stream's chunking, and a tool call is an action request whose result
+    depends on the caller's tools and live state, not a stable question-answer pair."""
+    if request.stream:
+        return Eligibility(False, False, "streaming")
+    if request.tools or any(m.role == "tool" or m.tool_calls for m in request.messages):
+        return Eligibility(False, False, "tools")
     if request.temperature is None or request.temperature > cfg.max_temperature:
         return Eligibility(False, False, "temperature_not_low")
     text = "\n".join(m.content for m in request.messages)

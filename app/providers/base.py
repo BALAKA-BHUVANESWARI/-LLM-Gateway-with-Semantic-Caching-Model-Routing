@@ -8,8 +8,9 @@ from __future__ import annotations
 import math
 import time
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from typing import AsyncIterator
 
 import httpx
 
@@ -28,6 +29,16 @@ class Completion:
     finish_reason: str
     prompt_tokens: int
     completion_tokens: int
+    tool_calls: list[dict] | None = None   # OpenAI shape: {"id", "type": "function", "function": {"name", "arguments"}}
+
+
+@dataclass
+class StreamChunk:
+    """One increment of a streamed answer. Any field may be empty; the last chunk has finish_reason set."""
+    content: str = ""
+    tool_calls: list[dict] = field(default_factory=list)  # OpenAI delta shape: {"index", "id"?, "function": {"name"?, "arguments"?}}
+    finish_reason: str | None = None
+    usage: tuple[int, int] | None = None                   # (prompt_tokens, completion_tokens) when the provider reports it
 
 
 @dataclass
@@ -44,6 +55,13 @@ class LLMProvider(ABC):
 
     @abstractmethod
     async def complete(self, request: ChatCompletionRequest, model: str) -> Completion: ...
+
+    async def stream(self, request: ChatCompletionRequest, model: str) -> AsyncIterator[StreamChunk]:
+        """Default: no native streaming, so deliver the whole completion as one chunk (+ a final one)."""
+        c = await self.complete(request, model)
+        calls = [{"index": i, **tc} for i, tc in enumerate(c.tool_calls or [])]
+        yield StreamChunk(content=c.content, tool_calls=calls)
+        yield StreamChunk(finish_reason=c.finish_reason, usage=(c.prompt_tokens, c.completion_tokens))
 
     @abstractmethod
     async def health_check(self) -> HealthStatus: ...
@@ -104,6 +122,24 @@ class HTTPProvider(LLMProvider):
         if resp.status_code >= 400:
             raise error_from_http(self.name, resp.status_code, resp.headers, resp.text)
         return resp
+
+    async def _sse(self, method: str, path: str, **kwargs) -> AsyncIterator[str]:
+        """POST and yield each Server-Sent-Event `data:` payload. HTTP errors are raised as ProviderError
+        before anything is yielded; a connection dropped mid-stream raises a retryable ProviderError."""
+        headers = {**self._auth_headers(), **kwargs.pop("headers", {})}
+        try:
+            async with self._client.stream(method, self.base_url + path, headers=headers,
+                                           timeout=self.timeout_s, **kwargs) as resp:
+                if resp.status_code >= 400:
+                    body = (await resp.aread()).decode("utf-8", "replace")
+                    raise error_from_http(self.name, resp.status_code, resp.headers, body)
+                async for line in resp.aiter_lines():
+                    if line.startswith("data:"):
+                        yield line[5:].strip()
+        except httpx.TimeoutException as exc:
+            raise ProviderError(self.name, f"stream timed out ({type(exc).__name__})", kind=TIMEOUT, retryable=True) from None
+        except httpx.TransportError as exc:
+            raise ProviderError(self.name, f"connection error ({type(exc).__name__})", kind=UNAVAILABLE, retryable=True) from None
 
     def _json(self, resp: httpx.Response) -> dict:
         try:

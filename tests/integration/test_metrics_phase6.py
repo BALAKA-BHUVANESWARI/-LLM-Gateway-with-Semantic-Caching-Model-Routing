@@ -18,7 +18,7 @@ def test_http_metrics_count_every_status_and_use_route_templates(make_client):
     ok0 = sample("gateway_http_requests_total", route=URL, status="200")
     bad0 = sample("gateway_http_requests_total", route=URL, status="400")
     c.post(URL, json=BODY)
-    c.post(URL, json={**BODY, "tools": []})                              # rejected request is counted too
+    c.post(URL, json={**BODY, "logit_bias": {}})                           # rejected request is counted too
     c.get("/health")
     c.get("/does/not/exist/123")                                         # arbitrary paths must not become label values
     assert sample("gateway_http_requests_total", route=URL, status="200") == ok0 + 1

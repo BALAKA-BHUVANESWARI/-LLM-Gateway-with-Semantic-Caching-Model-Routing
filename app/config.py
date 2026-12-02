@@ -27,6 +27,7 @@ class MockSettings(BaseModel):
     error_rate: float = Field(default=0.0, ge=0, le=1)  # random failures on top of `mode`
     retry_after_s: float = 1.0
     seed: int | None = None
+    stream_fail_after: int | None = Field(default=None, ge=0)  # fail a stream after N chunks (tests partial responses)
     latency_ms_by_model: dict[str, float] = Field(default_factory=dict)  # simulated per-model latency
 
 
@@ -113,6 +114,7 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         latency_jitter_ms=float(env.get("MOCK_LATENCY_JITTER_MS", 0)),
         error_rate=float(env.get("MOCK_ERROR_RATE", 0)),
         seed=int(env["MOCK_SEED"]) if env.get("MOCK_SEED") else None,
+        stream_fail_after=int(env["MOCK_STREAM_FAIL_AFTER"]) if env.get("MOCK_STREAM_FAIL_AFTER") else None,
     )
     s.routing_enabled = env.get("ROUTING_ENABLED", "true").lower() in ("1", "true", "yes")
     s.debug_headers = env.get("EVAL_DEBUG_HEADERS", "false").lower() in ("1", "true", "yes")
