@@ -13,6 +13,8 @@ services:
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       DEFAULT_MODEL: ${DEFAULT_MODEL:-mock-strong}
       ROUTING_CONFIG: ${ROUTING_CONFIG:-config/routing.yaml}   # set to config/routing.local.yaml to use your personal allow-list
+      ROUTING_ENGINE: ${ROUTING_ENGINE:-}                      # tiered | scored; empty = whatever the routing config says
+      ROUTING_STATS_PERSIST: ${ROUTING_STATS_PERSIST:-true}    # keep the routing engine's measured history in Redis across restarts
       PROVIDER_TIMEOUT_S: ${PROVIDER_TIMEOUT_S:-30}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       MOCK_MODE: ${MOCK_MODE:-success}

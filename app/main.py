@@ -24,10 +24,13 @@ from . import metrics
 from .config import Pricing, Settings, load_limits, load_pricing, load_routing, load_settings, setup_logging
 from .services.limits import LimitService
 from .services.reliability import Reliability
+from .routing.persistence import StatsPersistence
+from .routing.profiles import load_profiles
 from .routing.router import ModelRouter
+from .routing.stats import StatsRegistry
 from .errors import GatewayError
 from .providers import LLMProvider, build_providers
-from .routes import chat, system
+from .routes import chat, routing, system
 from .services.gateway import GatewayService
 
 
@@ -61,6 +64,9 @@ def create_app(
             settings.cache,
         )
 
+    router: ModelRouter | None = None            # assigned below; the lifespan reads them when the app starts
+    stats_persistence: StatsPersistence | None = None
+
     @asynccontextmanager
     async def lifespan(_: FastAPI):
         if cache is not None:
@@ -71,7 +77,12 @@ def create_app(
             except Exception as exc:  # Redis not up yet: stay available, retry lazily
                 logging.getLogger("gateway.cache").warning(
                     "cache_unavailable_at_startup", extra={"fields": {"error": type(exc).__name__}})
+        if stats_persistence is not None and router is not None:
+            await stats_persistence.load(router.stats)    # resume the routing engine's history
         yield
+        if stats_persistence is not None and router is not None:
+            await stats_persistence.maybe_save(router.stats, force=True)
+            await stats_persistence.aclose()
         for p in providers.values():
             await p.aclose()
         if cache is not None:
@@ -84,9 +95,9 @@ def create_app(
     if limits is None and settings.limits_enabled:
         limits = LimitService(aioredis.from_url(settings.cache.redis_url, socket_connect_timeout=1, socket_timeout=2), load_limits(settings.limits_config),
                               f"{settings.cache.prefix}-limits")  # separate prefix: cache invalidation never touches it
-    router = None
     if settings.routing_enabled:
         routing_cfg = load_routing(settings.routing_config, env)
+        profiles = load_profiles(routing_cfg.profiles_path, pricing)
         ml = None
         if routing_cfg.classifier == "ml":
             try:
@@ -98,10 +109,16 @@ def create_app(
                     extra={"fields": {"error": f"{type(exc).__name__}: {exc}"[:200]}})
                 routing_cfg.classifier = "rules"
         router = ModelRouter(routing_cfg, pricing, set(providers), ml, provider_ok=reliability.available, model_ok=reliability.model_available,
-                             cross_tier_fallback=settings.reliability.fallback_cross_tier)
-    app.state.gateway = GatewayService(settings, pricing, providers, cache, router, reliability, limits)
+                             cross_tier_fallback=settings.reliability.fallback_cross_tier,
+                             stats=StatsRegistry(profiles), profiles=profiles)
+        if settings.routing_stats_persist:
+            stats_persistence = StatsPersistence(
+                aioredis.from_url(settings.cache.redis_url, socket_connect_timeout=1, socket_timeout=2),
+                f"{settings.cache.prefix}-routing:stats", settings.routing_stats_flush_s)
+    app.state.gateway = GatewayService(settings, pricing, providers, cache, router, reliability, limits, stats_persistence)
     app.include_router(chat.router)
     app.include_router(system.router)
+    app.include_router(routing.router)
 
     _ui = Path(__file__).parent / "static" / "index.html"
 

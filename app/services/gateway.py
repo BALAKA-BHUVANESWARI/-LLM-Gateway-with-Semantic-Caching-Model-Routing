@@ -30,6 +30,7 @@ from ..providers import LLMProvider
 from ..providers.base import Completion, StreamChunk, estimate_tokens
 from ..routing.router import AUTO_ALIASES, ModelRouter, RoutingDecision
 from ..schemas.chat import ChatCompletionRequest, ChatCompletionResponse, Choice, ResponseMessage, ToolCall, Usage
+from ..routing.persistence import StatsPersistence
 from .cost import Cost, calculate_cost
 from .limits import BudgetStatus, LimitService, RateInfo, estimate_worst_case_usd
 from .reliability import Reliability
@@ -53,6 +54,7 @@ class GatewayResult:
     budget: BudgetStatus | None = None
     fallback_from: str | None = None   # model that failed before this one answered
     attempts: int = 1
+    policy: str = ""                   # scored routing engine: the policy that decided
 
 
 def _estimate_input(request: ChatCompletionRequest) -> int:
@@ -80,6 +82,8 @@ class StreamSession:
     rate: RateInfo | None = None
     fallback_from: str | None = None
     attempts: int = 1
+    complexity: str = "n/a"
+    policy: str = ""
 
 
 def _to_gateway_error(exc: ProviderError) -> GatewayError:
@@ -109,6 +113,7 @@ class GatewayService:
         self, settings: Settings, pricing: Pricing, providers: dict[str, LLMProvider],
         cache: CacheService | None = None, router: ModelRouter | None = None,
         reliability: Reliability | None = None, limits: LimitService | None = None,
+        stats_persistence: StatsPersistence | None = None,
     ) -> None:
         self.settings = settings
         self.pricing = pricing
@@ -117,6 +122,11 @@ class GatewayService:
         self.router = router
         self.reliability = reliability or Reliability(settings.reliability)
         self.limits = limits
+        self.stats_persistence = stats_persistence
+
+    async def _persist_stats(self) -> None:
+        if self.stats_persistence is not None and self.router is not None:
+            await self.stats_persistence.maybe_save(self.router.stats)
 
     def _explicit_model(self, request: ChatCompletionRequest, override: str | None) -> tuple[str, str] | None:
         """(model, source) when the client chose a model; None when routing should decide."""
@@ -181,7 +191,7 @@ class GatewayService:
         token_ticket = await self.limits.reserve_tokens(team_id, est_in + est_out) if self.limits else None
         try:
             completion, model, attempts, latency_ms, fallback_from, budget_ticket = await self._call_candidates(
-                request, team_id, candidates, est_in, est_out)
+                request, team_id, candidates, est_in, est_out, decision.complexity)
         except BaseException:
             if self.limits and token_ticket:
                 await self.limits.settle_tokens(token_ticket, None)   # refund the reservation
@@ -195,7 +205,10 @@ class GatewayService:
             budget = await self.limits.settle_budget(team_id, budget_ticket, cost.total_usd)
 
         if self.router is not None:
-            self.router.record_latency(model, latency_ms)
+            self.router.observe(model, decision.complexity, latency_ms=latency_ms, prompt_tokens=completion.prompt_tokens,
+                                completion_tokens=completion.completion_tokens, cost_usd=cost.total_usd,
+                                finish_reason=completion.finish_reason)
+            metrics.record_model_stats(model, self.router.stats)
         metrics.REQUESTS.labels(info.provider, model, "success").inc()
         metrics.LLM_LATENCY.labels(info.provider, model).observe(latency_ms / 1000)
         metrics.TOKENS.labels(model, "input").inc(completion.prompt_tokens)
@@ -226,8 +239,9 @@ class GatewayService:
             usage=Usage(prompt_tokens=completion.prompt_tokens, completion_tokens=completion.completion_tokens,
                         total_tokens=completion.prompt_tokens + completion.completion_tokens),
         )
+        await self._persist_stats()
         return GatewayResult(response, info.provider, model, cost, latency_ms, routing=decision.label,
-                             rate=rate, budget=budget, fallback_from=fallback_from, attempts=attempts)
+                             rate=rate, budget=budget, fallback_from=fallback_from, attempts=attempts, policy=decision.policy)
 
     # ------------------------------------------------------------------------------------------
     async def start_stream(self, request: ChatCompletionRequest, team_id: str,
@@ -258,16 +272,18 @@ class GatewayService:
         token_ticket = await self.limits.reserve_tokens(team_id, est_in + est_out) if self.limits else None
         try:
             first, rest, model, attempts, ms, fallback_from, budget_ticket = await self._open_candidates(
-                request, team_id, candidates, est_in, est_out)
+                request, team_id, candidates, est_in, est_out, decision.complexity)
         except BaseException:
             if self.limits and token_ticket:
                 await self.limits.settle_tokens(token_ticket, None)
             raise
         info = self.pricing.models[model]
-        session = StreamSession(model, info.provider, decision.label, "BYPASS", first, rest, rate, fallback_from, attempts)
+        session = StreamSession(model, info.provider, decision.label, "BYPASS", first, rest, rate, fallback_from, attempts,
+                                decision.complexity, decision.policy)
         return session, StreamFinisher(self, request, team_id, session, token_ticket, budget_ticket, est_in, ms)
 
-    async def _open_candidates(self, request, team_id: str, candidates: list[str], est_in: int, est_out: int):
+    async def _open_candidates(self, request, team_id: str, candidates: list[str], est_in: int, est_out: int,
+                               complexity: str = "n/a"):
         last_exc: ProviderError | None = None
         failed_model: str | None = None
         for idx, model in enumerate(candidates):
@@ -283,6 +299,7 @@ class GatewayService:
                 if self.limits and ticket:
                     await self.limits.release_budget(ticket)
                 metrics.REQUESTS.labels(info.provider, model, "error").inc()
+                self._record_failure(model, complexity, exc)
                 if exc.kind == MODEL_UNAVAILABLE:
                     self.reliability.mark_model_unavailable(model)
                 if not self.reliability.can_fall_back(exc):
@@ -306,14 +323,18 @@ class GatewayService:
             metrics.CLASSIFIER_LATENCY.labels(decision.classifier).observe(decision.classify_ms / 1000)
         info = self.pricing.models[decision.model]
         metrics.ROUTING_DECISIONS.labels(decision.source, decision.classifier, decision.complexity, decision.tier).inc()
+        if decision.policy:
+            metrics.ROUTING_POLICY_DECISIONS.labels(decision.policy, decision.model).inc()
         log.info("routing_decision", extra={"fields": {
             "team": team_id, "model": decision.model, "provider": info.provider, "source": decision.source,
             "classifier": decision.classifier, "complexity": decision.complexity, "tier": decision.tier,
+            "policy": decision.policy or None,
             "reason": decision.reason, "classify_ms": round(decision.classify_ms, 3),
             "alternatives": list(decision.alternatives)}})
         return decision
 
-    async def _call_candidates(self, request, team_id: str, candidates: list[str], est_in: int, est_out: int):
+    async def _call_candidates(self, request, team_id: str, candidates: list[str], est_in: int, est_out: int,
+                               complexity: str = "n/a"):
         """Try each candidate model in order. Retries happen inside Reliability.call; here we decide whether a
         failure justifies falling back. Non-retryable errors (bad request, auth...) are returned immediately."""
         last_exc: ProviderError | None = None
@@ -331,6 +352,7 @@ class GatewayService:
                 if self.limits and ticket:
                     await self.limits.release_budget(ticket)
                 metrics.REQUESTS.labels(info.provider, model, "error").inc()
+                self._record_failure(model, complexity, exc)
                 if exc.kind == MODEL_UNAVAILABLE:
                     self.reliability.mark_model_unavailable(model)   # routing avoids it for a while
                     log.warning("model_unavailable", extra={"fields": {
@@ -354,6 +376,12 @@ class GatewayService:
             return completion, model, attempts, latency_ms, failed_model, ticket
         assert last_exc is not None
         raise _to_gateway_error(last_exc) from None
+
+    def _record_failure(self, model: str, complexity: str, exc: ProviderError) -> None:
+        """Only failures that say something about the model's health count: not bad requests, not our own credentials, not our own open circuit."""
+        if self.router is not None and exc.kind != CIRCUIT_OPEN and self.reliability.is_retryable(exc):
+            self.router.observe_failure(model, complexity, exc.kind)
+            metrics.record_model_stats(model, self.router.stats)
 
     def _serve_hit(self, lookup: Lookup, team_id: str) -> GatewayResult:
         e = lookup.entry
@@ -432,8 +460,14 @@ class StreamFinisher:
             await gw.limits.settle_budget(self.team, self.budget_ticket, cost.total_usd)
         status = "success" if err is None and finish else "error"
         metrics.REQUESTS.labels(info.provider, s.model, status).inc()
-        if status == "success" and gw.router is not None:
-            gw.router.record_latency(s.model, latency_ms)
+        if gw.router is not None:
+            if status == "success":
+                gw.router.observe(s.model, s.complexity, latency_ms=latency_ms, prompt_tokens=prompt, completion_tokens=out,
+                                  cost_usd=cost.total_usd, finish_reason=finish or "stop")
+            elif err is not None:
+                gw._record_failure(s.model, s.complexity, err)
+            metrics.record_model_stats(s.model, gw.router.stats)
+        await gw._persist_stats()
         metrics.LLM_LATENCY.labels(info.provider, s.model).observe(latency_ms / 1000)
         metrics.TOKENS.labels(s.model, "input").inc(prompt)
         metrics.TOKENS.labels(s.model, "output").inc(out)

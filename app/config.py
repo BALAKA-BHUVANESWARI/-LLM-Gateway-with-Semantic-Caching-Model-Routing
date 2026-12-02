@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Literal, Mapping
 
 import yaml
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 # provider -> (API key env var, base URL env var, default base URL). Keys are read from the
 # environment only and are never stored in Settings, logged, or returned to clients.
@@ -45,16 +45,46 @@ class CacheSettings(BaseModel):
 
 class TeamPolicy(BaseModel):
     allowed_models: list[str] | None = None
-    objective: Literal["cost", "latency"] | None = None
+    objective: Literal["cost", "latency"] | None = None   # legacy name; the scored engine reads it as the preset of that name
     forced_tier: Literal["cheap", "strong"] | None = None
+    policy: str | None = None                             # scored engine: a built-in preset or a name under `policies:`
+
+
+class PolicyWeights(BaseModel):
+    """How much each factor counts in a model's utility. None = inherit. 0 switches a factor off."""
+    model_config = ConfigDict(extra="forbid")
+    quality: float | None = Field(default=None, ge=0)
+    cost: float | None = Field(default=None, ge=0)
+    latency: float | None = Field(default=None, ge=0)
+    availability: float | None = Field(default=None, ge=0)
+
+
+class PolicySpec(BaseModel):
+    """A named routing policy for the scored engine. Every field is optional: anything left out is inherited from
+    `extends` (a built-in preset or another policy) or, at the end of the chain, from the built-in defaults."""
+    model_config = ConfigDict(extra="forbid")
+    extends: str | None = None
+    weights: PolicyWeights = Field(default_factory=PolicyWeights)
+    # hard constraints: a model that violates one is not chosen (unless nothing else remains and `strict` is false)
+    min_quality: float | dict[Literal["easy", "hard"], float] | None = None   # one number, or per complexity
+    max_latency_ms: float | None = Field(default=None, gt=0)
+    max_cost_usd: float | None = Field(default=None, gt=0)                     # expected cost of ONE request
+    max_error_rate: float | None = Field(default=None, ge=0, le=1)            # recent failure rate
+    latency_stat: Literal["p50", "p95"] | None = None
+    cost_scale_usd: float | None = Field(default=None, gt=0)                   # cost at which the cost penalty is half-saturated
+    latency_scale_ms: float | None = Field(default=None, gt=0)
+    strict: bool | None = None                                                 # true: 503 instead of relaxing constraints
 
 
 class RoutingConfig(BaseModel):
+    engine: Literal["tiered", "scored"] = "tiered"   # tiered = classify -> tier -> cheapest/fastest; scored = decision engine
     classifier: Literal["rules", "ml"] = "rules"
     ml_model_path: Path = Path("router/artifacts/router.joblib")
     ml_min_confidence: float = Field(default=0.0, ge=0, le=1)
     default: TeamPolicy = TeamPolicy(objective="cost")
     teams: dict[str, TeamPolicy] = Field(default_factory=dict)
+    policies: dict[str, PolicySpec] = Field(default_factory=dict)
+    profiles_path: Path = Path("config/model_profiles.yaml")
 
 
 class ReliabilitySettings(BaseModel):
@@ -99,6 +129,8 @@ class Settings(BaseModel):
     reliability: ReliabilitySettings = ReliabilitySettings()
     debug_headers: bool = False  # EVAL_DEBUG_HEADERS: expose X-Cache-Source-Id (evaluation only)
     routing_config: Path = Path("config/routing.yaml")
+    routing_stats_persist: bool = False      # ROUTING_STATS_PERSIST: keep routing statistics in Redis across restarts
+    routing_stats_flush_s: float = 10.0      # at most one Redis write per this many seconds
 
 
 def load_settings(env: Mapping[str, str] | None = None) -> Settings:
@@ -132,6 +164,8 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
     rel.breaker_open_s = float(env.get("BREAKER_OPEN_S", rel.breaker_open_s))
     rel.fallback_cross_tier = env.get("FALLBACK_CROSS_TIER", "false").lower() in ("1", "true", "yes")
     s.routing_config = Path(env.get("ROUTING_CONFIG", s.routing_config))
+    s.routing_stats_persist = env.get("ROUTING_STATS_PERSIST", "false").lower() in ("1", "true", "yes")
+    s.routing_stats_flush_s = float(env.get("ROUTING_STATS_FLUSH_S", s.routing_stats_flush_s))
     c = s.cache
     c.enabled = env.get("CACHE_ENABLED", "true").lower() in ("1", "true", "yes")
     c.semantic_enabled = env.get("SEMANTIC_CACHE_ENABLED", "true").lower() in ("1", "true", "yes")
@@ -186,6 +220,12 @@ def load_routing(path: Path, env: Mapping[str, str] | None = None) -> RoutingCon
     cfg = RoutingConfig.model_validate(yaml.safe_load(p.read_text(encoding="utf-8")) or {}) if p.exists() else RoutingConfig()
     if env.get("ROUTING_CLASSIFIER"):
         cfg.classifier = env["ROUTING_CLASSIFIER"]  # type: ignore[assignment]
+    if env.get("ROUTING_ENGINE"):
+        if env["ROUTING_ENGINE"] not in ("tiered", "scored"):
+            raise ValueError(f"ROUTING_ENGINE must be tiered or scored, not {env['ROUTING_ENGINE']!r}")
+        cfg.engine = env["ROUTING_ENGINE"]  # type: ignore[assignment]
+    if env.get("ROUTING_PROFILES"):
+        cfg.profiles_path = Path(env["ROUTING_PROFILES"])
     return cfg
 
 

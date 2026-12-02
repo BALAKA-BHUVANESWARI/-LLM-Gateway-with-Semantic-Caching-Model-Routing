@@ -1,19 +1,50 @@
 # Routing policy. Applies to requests with no model / "default" / "auto".
 # A model named in the request body, or in X-Model-Override, bypasses classification
 # (but must still be allowed for the team).
+
+# How the model is chosen once the query is classified easy | hard:
+#   tiered  classify -> tier (easy=cheap, hard=strong) -> cheapest (or fastest) model in that tier. Simple, ignores history.
+#   scored  decision engine: scores every allowed, healthy model on expected quality, cost, latency and recent failures,
+#           using measured history blended with the priors in config/model_profiles.yaml (see README: "Advanced routing").
+#           With the default priors it picks the same tier as `tiered` (easy -> cheap, hard -> strong); measured history,
+#           the policy and the models' expected output length (cost per answer, not per token) then move the choice.
+# Override with ROUTING_ENGINE=tiered|scored.
+engine: scored
+
 classifier: rules          # rules | ml   (ml needs router/artifacts/router.joblib: python -m router.train)
 ml_model_path: router/artifacts/router.joblib
 ml_min_confidence: 0.0     # ml predictions below this confidence fall back to the rules (0 = never)
+profiles_path: config/model_profiles.yaml   # prior beliefs about each model (scored engine)
 
 default:
-  objective: cost          # cost | latency (latency uses measured averages; falls back to cost until measured)
+  objective: cost          # tiered engine: cost | latency (latency uses measured averages; falls back to cost until measured)
+  policy: balanced         # scored engine: cost | latency | balanced | quality, or a name from `policies:` below
   allowed_models: null     # null = every model in config/pricing.yaml
   forced_tier: null        # cheap | strong | null
 
 # Per-team overrides; any field left out inherits from `default`.
 teams: {}
 #  research:
-#    forced_tier: strong
+#    policy: quality
 #  support-bot:
 #    allowed_models: [gpt-4o-mini, claude-haiku-4-5]
-#    objective: latency
+#    policy: fast-and-cheap
+
+# Custom policies for the scored engine. A policy is a set of weights (how much each factor counts) plus hard constraints
+# (a model that violates one is not chosen; if no model satisfies them all the constraints are relaxed, unless strict: true).
+# Everything is optional: `extends` names a built-in preset (balanced, cost, latency, quality) or another policy here.
+#   weights:        quality | cost | latency | availability   (>= 0; utility = w_q*quality - w_c*cost - w_l*latency - w_a*failures)
+#   min_quality:    one number, or {easy: .., hard: ..}   expected answer quality required for that kind of query
+#   max_latency_ms, max_cost_usd (expected, per request), max_error_rate (recent failure rate)
+#   latency_stat:   p50 | p95        which latency the engine reasons about
+#   cost_scale_usd, latency_scale_ms  where the cost / latency penalty is half of its maximum
+#   strict:         true = answer 503 instead of relaxing constraints
+policies: {}
+#  fast-and-cheap:
+#    extends: cost
+#    max_latency_ms: 4000
+#    latency_stat: p95
+#  careful:
+#    extends: quality
+#    strict: true
+#    max_cost_usd: 0.01

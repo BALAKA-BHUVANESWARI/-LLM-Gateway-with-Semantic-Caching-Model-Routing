@@ -1,0 +1,38 @@
+# Prior beliefs about each model, used by the scored routing engine (routing.yaml: engine: scored)
+# until live measurements exist. As requests flow, measured latency, output length and failure rate
+# replace these numbers gradually (see "Advanced routing" in the README).
+#
+# EVERYTHING HERE IS AN ESTIMATE, not a measurement of answer quality:
+#   * quality  = assumed probability that the answer is good enough for that kind of query (easy | hard).
+#                No quality benchmark has been run for these models yet; the numbers encode the same judgement
+#                call as `tier` in pricing.yaml. Edit freely. They matter most through the policy floor `min_quality`.
+#   * latency_ms     = typical (median) end-to-end latency of one non-streamed request.
+#   * output_tokens  = typical billed output tokens per answer. Reasoning models (gpt-oss, Gemini thinking models)
+#                      bill hidden thinking tokens as output, so they are far larger than the visible answer.
+#
+# Tier defaults apply to every model in pricing.yaml; `models:` overrides single fields per model.
+
+tiers:
+  cheap:
+    quality:       {easy: 0.92, hard: 0.60}
+    latency_ms:    {easy: 1500, hard: 3500}
+    output_tokens: {easy: 350,  hard: 900}
+  strong:
+    quality:       {easy: 0.95, hard: 0.88}
+    latency_ms:    {easy: 2500, hard: 6000}
+    output_tokens: {easy: 450,  hard: 1200}
+
+models:
+  # Groq gpt-oss: reasoning models. Real benchmark runs on 2026-12-01 (free tier, 300 successful requests, different
+  # --max-tokens / reasoning-effort settings per run) gave median latency 0.7-5.2 s and average billed output
+  # 350-1600 tokens per request, so the priors below are rounded central values, not precise measurements.
+  openai/gpt-oss-20b:
+    latency_ms:    {easy: 2000, hard: 3500}
+    output_tokens: {easy: 900,  hard: 1300}
+  openai/gpt-oss-120b:
+    latency_ms:    {easy: 3000, hard: 4500}
+    output_tokens: {easy: 900,  hard: 1100}
+  # Gemini flash-lite: 40 real requests, median 1.8-3.5 s, average 320-760 billed output tokens.
+  gemini-3.5-flash-lite:
+    latency_ms:    {easy: 2500, hard: 4000}
+    output_tokens: {easy: 600,  hard: 900}

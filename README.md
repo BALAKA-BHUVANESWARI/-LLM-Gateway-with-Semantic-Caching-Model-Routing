@@ -3,8 +3,8 @@
 OpenAI-compatible gateway in front of multiple LLM providers, built in seven phases.
 The full README (architecture, results, interview notes) is written in Phase 7.
 
-**Status: Phases 1-6 and 8 complete** — proxy, providers, caching, routing, evaluation, reliability/limits, monitoring, and
-streaming + tool calling. Phases 9-11 (advanced routing, security/multi-tenancy, advanced evaluation) are planned.
+**Status: Phases 1-6, 8 and 9 complete** — proxy, providers, caching, routing, evaluation, reliability/limits, monitoring,
+streaming + tool calling, and the scored routing engine. Phases 10-11 (security/multi-tenancy, advanced evaluation) are planned.
 
 ## Run locally
 
@@ -85,8 +85,9 @@ curl http://localhost:8010/v1/chat/completions -H "Content-Type: application/jso
 Open **http://localhost:8010/ui** for a small chat playground (model picker, streaming toggle, per-answer cache/model/cost chips).
 
 Response headers: `X-Cache` (`HIT-EXACT` | `HIT-SEMANTIC` | `MISS`), `X-Cache-Similarity` (semantic hits), `X-Model-Used`, `X-Estimated-Cost-USD`,
-`X-Routing-Decision` (`classifier:complexity:source`, or `cache`), `X-Cost-Type` (`simulated` | `estimated`). Unsupported parameters (e.g. `logit_bias`, `n`)
-return HTTP 400 instead of being ignored. Other endpoints: `/health`, `/health/providers`, `/v1/models`, `/metrics`.
+`X-Routing-Decision` (`classifier:complexity:source`, or `cache`), `X-Routing-Policy` (scored engine: the policy that chose the model), `X-Cost-Type`
+(`simulated` | `estimated`). Unsupported parameters (e.g. `logit_bias`, `n`) return HTTP 400 instead of being ignored. Other endpoints: `/health`,
+`/health/providers`, `/v1/models`, `/v1/routing/stats`, `/v1/routing/explain`, `/metrics`.
 
 Provider errors map to: 429 (rate limit, with `Retry-After`), 504 (timeout), 502 (unavailable / bad
 upstream response / upstream auth), 400 (provider rejected request), 503 (provider not configured).
@@ -120,6 +121,9 @@ A request with no `model`, `"auto"` or `"default"` is **routed**: the last user 
 easy -> a `cheap`-tier model, hard -> a `strong`-tier model (tiers are set per model in `config/pricing.yaml`).
 A model named in the body is honored; `X-Model-Override: <model>` wins over everything. Both are checked against the
 team's `allowed_models` (403 if forbidden, 400 if unknown).
+
+This is the `tiered` engine. Phase 9 added a `scored` engine that also weighs measured latency, failures, quality and cost per request
+(see "Advanced routing (Phase 9)"); the shipped `config/routing.yaml` uses it, a config without an `engine:` key keeps the behavior described here.
 
 Within a tier the router picks among models whose provider is configured and which the team may use, ordered by
 `objective`: `cost` (blended list price) or `latency` (running average of *measured* provider latency; cost until measured).
@@ -261,6 +265,89 @@ Mock provider: with `tools` it deterministically calls the first (or forced) too
 **Verified live:** Groq `gpt-oss-20b` (stream, tool call, streamed tool call, tool-result round trip) through the gateway; Gemini `gemini-3.5-flash-lite` through the adapter. **Not verified live:**
 Anthropic and OpenAI (no keys): their translation is covered by unit tests against canned responses written from the provider docs, so treat them as untested against the real APIs.
 Limits: one choice (`n=1`), text-only content, tool *execution* is the client's job (the gateway only relays calls).
+
+## Advanced routing (Phase 9)
+
+`config/routing.yaml` selects the engine (`engine:`, or `ROUTING_ENGINE=tiered|scored`):
+
+- **`tiered`**: the Phase 3 logic and the code default when the key is absent (classify -> tier -> cheapest or fastest model). It ignores history.
+- **`scored`** (shipped): for each allowed, healthy model the decision engine estimates the quality, cost, latency and failure rate to expect for *this* request,
+  drops models that break a hard constraint of the policy, and picks the highest utility:
+  `utility = w_quality*quality - w_cost*s(cost/cost_scale) - w_latency*s(latency/latency_scale) - w_availability*min(1, (error_rate/0.5)^2)`, with `s(x) = x/(1+x)`.
+
+**Historical metrics.** Every successful request records latency, tokens and cost per model and complexity (window of 200). Failures feed a time-decayed failure rate
+(half-life 120 s; a 429 counts as half a failure; local circuit-open rejections, bad requests and auth errors are not counted). Each estimate is
+`(k*prior + n*observed) / (k + n)`: a model with no history behaves like its prior, a model with plenty behaves like its measurements. Expected cost uses the model's
+*measured* output length, so a reasoning model that bills 1,500 hidden tokens is not "cheap" just because its price per token is. With `ROUTING_STATS_PERSIST=true`
+(the Docker default) the statistics are kept in Redis (`<prefix>-routing:stats`) and survive restarts; Redis problems never fail a request (several gateway processes on
+one Redis overwrite each other's snapshot, last writer wins).
+
+**The priors are assumptions.** `config/model_profiles.yaml` holds the starting beliefs per tier (expected quality for easy/hard queries, latency, output tokens) with
+per-model overrides. Latency and token overrides for the Groq and Gemini models are rounded central values from real runs on 2026-12-01 (those runs used different
+`max_tokens` and reasoning settings, so they are not precise). **Quality is not measured for any model**: the numbers encode the same judgement as `tier` in `pricing.yaml`
+and matter mostly through the policy's `min_quality` floor. Measured quality can be fed in with `StatsRegistry.observe_quality` (that is what Phase 11's judge is for).
+
+**Policies.** Built-in presets: `balanced` (shipped default), `cost`, `latency`, `quality`. A team picks one with `teams.<name>.policy` (the legacy `objective: cost|latency` means
+the preset of that name). Custom policies go under `policies:` and may `extends` a preset or another policy: `weights` (quality, cost, latency, availability), `min_quality` (one number
+or per easy/hard), `max_latency_ms`, `max_cost_usd` (expected, per request), `max_error_rate`, `latency_stat: p50|p95`, `strict`.
+```yaml
+policies:
+  fast-and-cheap: {extends: cost, max_latency_ms: 4000, latency_stat: p95}
+teams:
+  support-bot: {policy: fast-and-cheap, allowed_models: [gpt-4o-mini, claude-haiku-4-5]}
+```
+If no model meets every constraint they are relaxed (latency/cost caps first, then the error-rate cap, the quality floor last) and the reason says which; with `strict: true` the
+answer is 503 `no_model_meets_policy` instead. Unknown policy names stop the gateway at startup, not on the first request. Fallbacks stay in the chosen model's tier; with
+`FALLBACK_CROSS_TIER` models of the other tier that failed a constraint come last.
+
+**See why a model was chosen.** `X-Routing-Policy` on responses; `GET /v1/routing/stats` (what has been measured, and what the engine currently expects per model);
+`POST /v1/routing/explain` (body = a chat request, `X-Team-Id` honoured: classifies it and scores every candidate with each term of its utility and each constraint it violates;
+calls no provider and records nothing). Prometheus: `gateway_routing_policy_decisions_total{policy,model}`, `gateway_routing_model_latency_ms`, `gateway_routing_model_error_rate`.
+With the shipped priors the scored engine picks the same *tier* as `tiered` (tested for the mock, OpenAI+Anthropic, Groq, Groq+Gemini and all-provider pools) and, except with every
+provider configured, the same model. There an easy query goes to `gpt-4o-mini` rather than `openai/gpt-oss-20b`, because expected cost includes output length and gpt-oss's reasoning
+tokens are billed (that rests on the output-length priors above).
+
+**Verified live** (Docker stack, `ROUTING_ENGINE=scored`, the Groq pair, 5 real requests): easy queries went to `gpt-oss-20b`, hard ones to `gpt-oss-120b`, `X-Routing-Policy` was set, measured
+latency and output length were blended into the estimates, and after `docker compose restart app` the history was restored from Redis. The priors turned out conservative for this setup
+(`GROQ_REASONING_EFFORT=low`): easy answers took ~0.4 s and ~50 tokens against priors of 2 s and 900 tokens, and three requests already moved the expected easy latency from 2000 to 1404 ms.
+**Not verified live:** policies other than `cost`, behaviour during a real provider outage (covered by unit and mock-provider tests), and pools with OpenAI/Anthropic/Gemini models.
+To use the scored engine with a personal routing file, add `engine: scored` to it or set `ROUTING_ENGINE=scored` in `.env`.
+
+### Rules vs ML on unseen datasets
+
+```powershell
+python -m router.compare                    # a few minutes on CPU; downloads ARC, MATH and MMLU once (cached, git-ignored)
+python -m router.compare --no-embeddings    # skip the MiniLM experiment
+```
+Writes `router/artifacts/compare_report.md` and `compare.json` (full tables, bootstrap intervals, the datasets' revisions). The ML router (TF-IDF + logistic regression on the 211
+authored queries) never saw these data. "Hard" means: ARC-Challenge (vs ARC-Easy), MATH levels 4-5 (vs 1-2), MMLU college/professional subjects (vs high-school), or, for the Phase 4
+workload, GSM8K/MBPP (vs QQP). **These labels are proxies for "needs a stronger model"; no model answered these queries, so nothing here measures answer quality.** Classes are balanced
+(300 per class, subject/level-stratified; the workload has 90 easy / 60 hard), so 50% is chance.
+
+| Accuracy (95% bootstrap interval) | rules | ml | hybrid (ml, rules below 0.7 confidence) | embed (MiniLM + LR, experiment) |
+|---|---|---|---|---|
+| authored queries, 5-fold CV (the data ml was built from) | 82.9% | **95.7%** | - | 96.7% |
+| ARC Easy vs Challenge | 53.5% | 52.5% | 55.3% | 54.5% |
+| MATH level 1-2 vs 4-5 | 54.8% | 50.8% | 53.5% | **60.8%** |
+| MMLU high-school vs college/professional | 52.0% | 50.0% | 50.7% | 53.2% |
+| **macro average, the three public benchmarks** | 53.4% (51-56) | 51.1% (49-53) | 53.2% (51-55) | 56.2% (54-58) |
+| Phase 4 workload (labels from the source) | **98.7%** | 82.0% | 90.7% | 56.7% |
+
+What this says, and what it does not:
+- ML's advantage shows **only on data like its training set**. On unseen data it is no better than the rules: ml minus rules is -2.3 points on the public benchmarks (interval -5.1 to +0.5,
+  so no reliable difference) and -16.7 on the workload. As in Phase 4 it looks like the model learned the author's phrasing (the labels were written by the same author).
+- **On public difficulty labels neither classifier works**: every one is within a few points of chance. Training on more varied data does not rescue it (leave-one-dataset-out: 52-54% for TF-IDF), and
+  inside ARC even in-domain cross-validation reaches only 54%, so ARC-Challenge is not distinguishable from ARC-Easy by wording; MATH is (71% in-domain), which is where the embedding model gained.
+  ML calls more queries hard than the rules do (hard-recall 35-44% vs 16-45%) at lower precision, so its errors move rather than disappear.
+- `hybrid` is ahead of plain `ml` on every dataset, but significantly so only on the workload (+8.7 points) and pooled over the public benchmarks (+2.1, interval +0.2 to +3.9): the rules add signal
+  where ML is unsure. It does not beat the rules alone.
+- The embedding classifier is better than TF-IDF on the public benchmarks (+5.1 points, interval +2.1 to +8.1) but collapses on the workload (56.7%) and costs ~31 ms per query against 0.09 ms (rules)
+  and 0.5 ms (ml). It is an experiment; it is not wired in.
+- Routing decisions (`balanced`, Groq pair, cold start, simulated cost; `compare_report.md` section 4): hard queries sent to the cheap model: rules 53%, ml 50%, hybrid 51%, embed 33%; easy queries
+  sent to the strong model: 17%, 32%, 24%, 54%. A router that is *cheaper than the oracle* gets there by under-routing hard queries, which is a quality risk this comparison cannot price.
+  `balanced`, `cost`, `latency` and the tiered engine make identical decisions on this pool (the quality floor decides), and `quality` sends everything to the strong model.
+- **Conclusion: the default classifier stays `rules`.** Nothing here supports switching to ML, and a better router needs labels from *outcomes* (did the cheap model's answer pass a judge?), not from
+  text-difficulty proxies. That is Phase 11. Limits: 211 training queries, proxy labels, intervals only cover resampling the queries, simulated cost = list prices x the priors above.
 
 ## Tests
 

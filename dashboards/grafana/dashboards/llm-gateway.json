@@ -1152,6 +1152,134 @@
       }
     },
     {
+      "id": 43,
+      "type": "timeseries",
+      "title": "Scored-engine decisions by policy and model (per min)",
+      "description": "Which model each routing policy picked. Only requests the scored engine auto-routed (not client-chosen models, not cache hits).",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 0,
+        "y": 40
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (policy, model) (rate(gateway_routing_policy_decisions_total[$__rate_interval]))*60",
+          "legendFormat": "{{policy}} -> {{model}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 44,
+      "type": "timeseries",
+      "title": "Routing engine: median latency per model (ms)",
+      "description": "What the scored engine has measured recently (median of the last 200 successful requests per model). Not shown until a model has been called.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 8,
+        "y": 40
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max by (model) (gateway_routing_model_latency_ms)",
+          "legendFormat": "{{model}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 45,
+      "type": "timeseries",
+      "title": "Routing engine: recent failure rate per model",
+      "description": "Time-decayed failure rate the scored engine uses (half-life 120 s, a 429 counts as half). At 50% a model is dropped from the candidates.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 16,
+        "y": 40
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max by (model) (gateway_routing_model_error_rate)",
+          "legendFormat": "{{model}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
       "id": 26,
       "type": "row",
       "title": "Provider latency",
@@ -1160,7 +1288,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 40
+        "y": 47
       },
       "panels": []
     },
@@ -1177,7 +1305,7 @@
         "h": 7,
         "w": 12,
         "x": 0,
-        "y": 41
+        "y": 48
       },
       "targets": [
         {
@@ -1236,7 +1364,7 @@
         "h": 7,
         "w": 12,
         "x": 12,
-        "y": 41
+        "y": 48
       },
       "targets": [
         {
@@ -1281,7 +1409,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 48
+        "y": 55
       },
       "panels": []
     },
@@ -1298,7 +1426,7 @@
         "h": 7,
         "w": 8,
         "x": 0,
-        "y": 49
+        "y": 56
       },
       "targets": [
         {
@@ -1347,7 +1475,7 @@
         "h": 7,
         "w": 8,
         "x": 8,
-        "y": 49
+        "y": 56
       },
       "targets": [
         {
@@ -1406,7 +1534,7 @@
         "h": 7,
         "w": 8,
         "x": 16,
-        "y": 49
+        "y": 56
       },
       "targets": [
         {
@@ -1485,7 +1613,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 56
+        "y": 63
       },
       "panels": []
     },
@@ -1502,7 +1630,7 @@
         "h": 7,
         "w": 8,
         "x": 0,
-        "y": 57
+        "y": 64
       },
       "targets": [
         {
@@ -1551,7 +1679,7 @@
         "h": 7,
         "w": 8,
         "x": 8,
-        "y": 57
+        "y": 64
       },
       "targets": [
         {
@@ -1596,7 +1724,7 @@
         "h": 4,
         "w": 4,
         "x": 16,
-        "y": 57
+        "y": 64
       },
       "targets": [
         {
@@ -1643,7 +1771,7 @@
         "h": 4,
         "w": 4,
         "x": 20,
-        "y": 57
+        "y": 64
       },
       "targets": [
         {
@@ -1690,7 +1818,7 @@
         "h": 7,
         "w": 12,
         "x": 0,
-        "y": 61
+        "y": 68
       },
       "targets": [
         {
@@ -1745,7 +1873,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 68
+        "y": 75
       },
       "panels": []
     },
@@ -1762,7 +1890,7 @@
         "h": 7,
         "w": 8,
         "x": 0,
-        "y": 69
+        "y": 76
       },
       "targets": [
         {
@@ -1807,7 +1935,7 @@
         "h": 7,
         "w": 8,
         "x": 8,
-        "y": 69
+        "y": 76
       },
       "targets": [
         {
@@ -1852,7 +1980,7 @@
         "h": 7,
         "w": 8,
         "x": 16,
-        "y": 69
+        "y": 76
       },
       "targets": [
         {

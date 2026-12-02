@@ -46,6 +46,26 @@ CLASSIFIER_LATENCY = Histogram(
     buckets=(0.00005, 0.0001, 0.00025, 0.0005, 0.001, 0.005, 0.01, 0.05),
 )
 
+# ---- advanced routing (Phase 9): what the decision engine currently believes about each model ----
+ROUTING_POLICY_DECISIONS = Counter(
+    "gateway_routing_policy_decisions_total", "Scored-engine routing decisions", ["policy", "model"]
+)
+ROUTING_MODEL_LATENCY_MS = Gauge(
+    "gateway_routing_model_latency_ms", "Median latency of recent requests per model, as seen by the routing engine", ["model"]
+)
+ROUTING_MODEL_ERROR_RATE = Gauge(
+    "gateway_routing_model_error_rate", "Recent, time-decayed failure rate per model, as seen by the routing engine", ["model"]
+)
+
+
+def record_model_stats(model: str, stats) -> None:
+    """Publish the routing engine's current view of one model (labels are bounded: models come from pricing.yaml)."""
+    latency = stats.median_latency(model)
+    if latency is not None:
+        ROUTING_MODEL_LATENCY_MS.labels(model).set(latency)
+    ROUTING_MODEL_ERROR_RATE.labels(model).set(stats.error_rate(model))
+
+
 # ---- reliability & usage controls (Phase 5) ----
 RETRIES = Counter("gateway_provider_retries_total", "Provider retries", ["provider", "kind"])
 FALLBACKS = Counter("gateway_fallbacks_total", "Fallbacks to another model after a provider failure", ["from_model", "to_model"])
