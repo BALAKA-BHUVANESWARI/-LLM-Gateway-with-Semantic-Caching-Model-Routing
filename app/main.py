@@ -9,7 +9,9 @@ from typing import Mapping
 from dotenv import load_dotenv
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from pathlib import Path
+
+from fastapi.responses import FileResponse, JSONResponse
 
 import asyncio
 import logging
@@ -100,6 +102,12 @@ def create_app(
     app.state.gateway = GatewayService(settings, pricing, providers, cache, router, reliability, limits)
     app.include_router(chat.router)
     app.include_router(system.router)
+
+    _ui = Path(__file__).parent / "static" / "index.html"
+
+    @app.get("/ui", include_in_schema=False)
+    async def playground():
+        return FileResponse(_ui, media_type="text/html")
 
     if metrics.load_eval_gauges(settings.eval_summary):
         logging.getLogger("gateway").info("loaded last evaluation summary into eval gauges")
