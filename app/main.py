@@ -30,14 +30,21 @@ from .routing.router import ModelRouter
 from .routing.stats import StatsRegistry
 from .errors import GatewayError
 from .providers import LLMProvider, build_providers
-from .routes import chat, routing, system
+from .routes import audit as audit_routes, chat, keys, routing, system
+from .security.audit import AuditLog
+from .security.deps import classify_refusal
+from .security.keys import KeyStore
+from .security.middleware import RequestTooLarge, SecurityMiddleware, too_large_response
+from .security.runtime import build_security
 from .services.gateway import GatewayService
 
 
-def _error_response(status: int, message: str, code: str, error_type: str, retry_after=None, param=None):
-    headers = {"Retry-After": str(int(-(-retry_after // 1)))} if retry_after is not None else None
+def _error_response(status: int, message: str, code: str, error_type: str, retry_after=None, param=None, headers=None):
+    out = dict(headers or {})
+    if retry_after is not None:
+        out["Retry-After"] = str(int(-(-retry_after // 1)))
     body = {"error": {"message": message, "type": error_type, "code": code, "param": param}}
-    return JSONResponse(body, status_code=status, headers=headers)
+    return JSONResponse(body, status_code=status, headers=out or None)
 
 
 def create_app(
@@ -48,12 +55,15 @@ def create_app(
     limits: LimitService | None = None,
     reliability: Reliability | None = None,
     env: Mapping[str, str] | None = None,
+    key_store: KeyStore | None = None,
+    audit: AuditLog | None = None,
 ) -> FastAPI:
     if env is None:
         load_dotenv()
         env = os.environ
     settings = settings or load_settings(env)
     setup_logging(settings.log_level)
+    security = build_security(settings, env, store=key_store, audit=audit)    # first: a missing/weak admin key stops startup here
     pricing = pricing or load_pricing(settings.pricing_file)
     providers = providers if providers is not None else build_providers(settings, env)
 
@@ -89,8 +99,10 @@ def create_app(
             await cache.aclose()
         if limits is not None:
             await limits.aclose()
+        await security.aclose()
 
     app = FastAPI(title="Intelligent LLM Gateway", version="0.1.0", lifespan=lifespan)
+    app.state.security = security
     reliability = reliability or Reliability(settings.reliability)
     if limits is None and settings.limits_enabled:
         limits = LimitService(aioredis.from_url(settings.cache.redis_url, socket_connect_timeout=1, socket_timeout=2), load_limits(settings.limits_config),
@@ -119,6 +131,9 @@ def create_app(
     app.include_router(chat.router)
     app.include_router(system.router)
     app.include_router(routing.router)
+    app.include_router(keys.router)
+    app.include_router(audit_routes.router)
+    app.add_middleware(SecurityMiddleware, security=security)   # inside the metrics middleware below, so refusals are counted too
 
     _ui = Path(__file__).parent / "static" / "index.html"
 
@@ -145,8 +160,13 @@ def create_app(
                 metrics.HTTP_LATENCY.labels(path).observe(time.perf_counter() - start)
 
     @app.exception_handler(GatewayError)
-    async def _gateway_error(_: Request, exc: GatewayError):
-        return _error_response(exc.status_code, exc.message, exc.code, exc.error_type, exc.retry_after)
+    async def _gateway_error(request: Request, exc: GatewayError):
+        classify_refusal(request, exc)
+        return _error_response(exc.status_code, exc.message, exc.code, exc.error_type, exc.retry_after, headers=exc.headers)
+
+    @app.exception_handler(RequestTooLarge)
+    async def _too_large(request: Request, exc: RequestTooLarge):
+        return too_large_response(request, exc)
 
     @app.exception_handler(RequestValidationError)
     async def _validation_error(_: Request, exc: RequestValidationError):

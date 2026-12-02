@@ -76,6 +76,20 @@ BUDGET_WARNINGS = Counter("gateway_budget_warnings_total", "Budget warning thres
 BUDGET_USED_RATIO = Gauge("gateway_team_budget_used_ratio", "Monthly budget used (configured teams only)", ["team"])
 LIMITS_ERRORS = Counter("gateway_limits_errors_total", "Limits backend errors (fail-open)", ["op"])
 
+# ---- security (Phase 10). Labels are fixed vocabularies: no team, key or address ever becomes a label. ----
+AUTH_REQUESTS = Counter(
+    "gateway_auth_requests_total", "Authentication outcomes (only while AUTH_MODE=required)", ["result"]
+)  # ok | missing | invalid | revoked | expired | locked | unavailable
+AUTH_LOCKOUTS = Counter("gateway_auth_lockouts_total", "Client addresses locked out after repeated failed authentication")
+ACCESS_DENIED = Counter(
+    "gateway_access_denied_total", "Authenticated requests refused by access control or request limits", ["reason"]
+)  # scope | team_mismatch | model | unknown_team | streaming | tools | max_tokens | request_limit | too_large | auth_disabled
+AUDIT_EVENTS = Counter("gateway_audit_events_total", "Audit events recorded", ["type", "outcome"])
+AUDIT_FAILURES = Counter("gateway_audit_write_failures_total", "Audit events a sink failed to store (fail-open)", ["sink"])
+AUDIT_SUPPRESSED = Counter(
+    "gateway_audit_suppressed_total", "Repeated failure events folded into one (audit flood protection)", ["type"]
+)
+
 # ---- HTTP level, routing savings, last evaluation (Phase 6) ----
 HTTP_REQUESTS = Counter("gateway_http_requests_total", "HTTP requests handled", ["route", "status"])
 HTTP_LATENCY = Histogram(

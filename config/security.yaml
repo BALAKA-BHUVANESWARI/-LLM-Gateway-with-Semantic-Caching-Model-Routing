@@ -1,0 +1,46 @@
+# Phase 10: who may call the gateway, how much one request may carry, what each team may do, and the audit trail.
+# Secrets are NOT configured here. The admin key, the key pepper and the metrics token come from the environment
+# (or from a file: GATEWAY_ADMIN_KEY_FILE=/run/secrets/...), never from a file in git. See the README, "Security".
+
+auth:
+  # off       API keys are not checked. A request names its team with X-Team-Id and nobody verifies it.
+  #           Fine on your own machine; NOT fine on any port someone else can reach.
+  # required  every /v1 call needs  Authorization: Bearer <key>. The team comes from the key.
+  # Override with AUTH_MODE=off|required. `required` also needs GATEWAY_ADMIN_KEY (32+ random characters).
+  mode: off
+  max_failed_attempts: 10     # wrong keys from one address inside failed_window_s ...
+  failed_window_s: 300
+  lockout_s: 300              # ... lock that address out (HTTP 429) for this long
+  trusted_proxies: []         # e.g. ["10.0.0.0/8"]: only then is X-Forwarded-For believed (TRUSTED_PROXIES env, comma separated)
+  # default_key_ttl_days: 90  # expiry for new keys that do not ask for one (default: keys never expire)
+
+request:                      # abuse protection that applies to every caller
+  max_body_bytes: 1048576     # HTTP 413 above this
+  max_messages: 200
+  max_message_chars: 100000
+  max_total_chars: 400000
+  max_tool_schema_chars: 50000
+  max_stop_sequences: 4
+  max_tokens: 8192            # ceiling for a request's max_tokens; a team may set it lower
+
+# What a team may do. A field left out inherits from `default`.
+# Which MODELS a team may use is `allowed_models` in config/routing.yaml.
+default:
+  allow_streaming: true
+  allow_tools: true
+teams: {}
+#  support-bot:
+#    allow_tools: false
+#    max_tokens: 512
+#  batch-jobs:
+#    allow_streaming: false
+
+audit:
+  enabled: true
+  requests: all               # all | denied | off: which API calls get an event (failed logins, key changes, cache wipes are always kept)
+  path: ""                    # JSONL file with a hash chain, e.g. data/audit/audit.jsonl (AUDIT_LOG_PATH). Docker sets this for you.
+  max_file_bytes: 10485760    # rotate the file at this size ...
+  max_files: 5                # ... keeping this many old files
+  redis_stream: false         # also keep events in Redis (AUDIT_REDIS_STREAM=true; Docker does): they survive restarts and GET /v1/audit reads them
+  stream_maxlen: 10000        # events kept per team
+  memory_events: 2000         # in-process ring buffer used by GET /v1/audit while Redis is off

@@ -37,7 +37,8 @@ async def main() -> None:
     if a.mock:
         env.update({k: "" for k in KEY_VARS})
     prefix = f"smoke-{uuid.uuid4().hex[:6]}"          # private cache + limits namespace: never touches your real data
-    env.update({"CACHE_PREFIX": prefix, "LOG_LEVEL": "WARNING"})
+    env.update({"CACHE_PREFIX": prefix, "LOG_LEVEL": "WARNING",
+                "AUTH_MODE": "off", "AUDIT_ENABLED": "false"})   # a private in-process app: no key to send, and your real audit log stays clean
     url = env.get("REDIS_URL", "redis://127.0.0.1:6379")
     try:
         await aioredis.from_url(url, socket_connect_timeout=2).ping()

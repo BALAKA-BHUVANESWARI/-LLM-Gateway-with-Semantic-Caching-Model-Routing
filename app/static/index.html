@@ -23,9 +23,15 @@ form{display:flex;gap:10px;padding:14px;border-top:1px solid var(--bd)}form text
 <aside>
 <h1>LLM Gateway Playground</h1>
 <div class="small">Talks to <code>/v1/chat/completions</code> on this server.</div>
+<div id="auth" hidden>
+<h2>Access</h2>
+<div class="small" id="who">This gateway requires an API key.</div>
+<label>API key (kept in this page only, never stored)</label><input id="key" type="password" autocomplete="off" spellcheck="false" placeholder="llmgw_...">
+<div class="row" style="margin-top:6px"><button id="signin" type="button">Use key</button><button class="sec" id="signout" type="button" hidden>Forget key</button></div>
+</div>
 <h2>Request</h2>
 <label>Model</label><select id="model"><option value="auto">auto (router decides)</option></select>
-<label>Team (X-Team-Id)</label><input id="team" value="team-a">
+<div id="teamrow"><label>Team (X-Team-Id)</label><input id="team" value="team-a"></div>
 <label>Temperature (&le;0.3 is cacheable)</label><input id="temp" type="number" step="0.1" min="0" max="2" value="0">
 <label>Max tokens (blank = default)</label><input id="maxt" type="number" min="1" placeholder="default">
 <label>System prompt (optional)</label><textarea id="sys" rows="2"></textarea>
@@ -43,17 +49,32 @@ form{display:flex;gap:10px;padding:14px;border-top:1px solid var(--bd)}form text
 <script>
 const $=id=>document.getElementById(id),log=$('log');let history=[];
 const team=()=>$('team').value.trim()||'team-a';
+let authMode='off',apiKey='';   // the key lives in this variable only: not in the URL, not in localStorage, gone when the tab closes
+const hdr=()=>authMode==='required'?(apiKey?{'Authorization':'Bearer '+apiKey}:{}):{'X-Team-Id':team()};   // with a key the team comes from the key
+const who=()=>authMode==='required'?'your team':team();
+async function whoami(){try{const r=await fetch('/v1/whoami',{headers:hdr()});const j=await r.json();
+ if(r.ok&&j.auth==='off'){authMode='off';$('auth').hidden=true;$('teamrow').hidden=false;return true}
+ authMode='required';$('auth').hidden=false;$('teamrow').hidden=true;
+ if(r.ok){$('who').textContent='Signed in: team '+j.team+', role '+j.role;$('signout').hidden=false;return true}
+ const why=apiKey?'Could not use this key: '+((j.error&&j.error.message)||'HTTP '+r.status):'This gateway requires an API key.';
+ apiKey='';$('signout').hidden=true;$('who').textContent=why;return false}
+ catch(e){$('who').textContent='Cannot reach the gateway';return false}}
+async function start(){if(await whoami()){await models();usage()}else{[...$('model').options].slice(1).forEach(o=>o.remove());$('usage').textContent='-'}}
+$('signin').onclick=async()=>{apiKey=$('key').value.trim();$('key').value='';history=[];await start()};
+$('signout').onclick=async()=>{apiKey='';history=[];$('key').value='';await start()};
 const chip=(t,c='')=>{const s=document.createElement('span');s.className='chip '+c;s.textContent=t;return s};
 function add(cls,text){const d=document.createElement('div');d.className='msg';const b=document.createElement('div');b.className=cls;b.textContent=text;d.appendChild(b);log.appendChild(d);log.scrollTop=log.scrollHeight;return d}
-async function models(){try{const r=await (await fetch('/v1/models')).json();r.data.filter(m=>m.available).forEach(m=>{const o=document.createElement('option');o.value=m.id;o.textContent=m.id+' ('+m.owned_by+')';$('model').appendChild(o)})}catch(e){}}
-async function usage(){try{const r=await fetch('/v1/usage',{headers:{'X-Team-Id':team()}});const j=await r.json();$('usage').textContent=r.ok?`spent $${j.spent_usd}\nbudget used ${(j.budget_used_ratio*100).toFixed(3)}%\nlimit $${j.limits.monthly_budget_usd}/mo, ${j.limits.requests_per_minute} req/min`:JSON.stringify(j.error||j)}catch(e){$('usage').textContent='n/a'}}
+async function models(){try{[...$('model').options].slice(1).forEach(o=>o.remove());const r=await (await fetch('/v1/models',{headers:hdr()})).json();r.data.filter(m=>m.available).forEach(m=>{const o=document.createElement('option');o.value=m.id;o.textContent=m.id+' ('+m.owned_by+')';$('model').appendChild(o)})}catch(e){}}
+async function usage(){try{const r=await fetch('/v1/usage',{headers:hdr()});const j=await r.json();$('usage').textContent=r.ok?`spent $${j.spent_usd}\nbudget used ${(j.budget_used_ratio*100).toFixed(3)}%\nlimit $${j.limits.monthly_budget_usd}/mo, ${j.limits.requests_per_minute} req/min`:JSON.stringify(j.error||j)}catch(e){$('usage').textContent='n/a'}}
 $('ru').onclick=usage;
-$('clr').onclick=async()=>{const r=await fetch('/v1/cache',{method:'DELETE',headers:{'X-Team-Id':team()}});add('a',r.ok?'Cache cleared for '+team():'Clear failed: HTTP '+r.status)};
-$('f').onsubmit=async e=>{e.preventDefault();const text=$('q').value.trim();if(!text)return;$('q').value='';
+$('clr').onclick=async()=>{const r=await fetch('/v1/cache',{method:'DELETE',headers:hdr()});add('a',r.ok?'Cache cleared for '+who():'Clear failed: HTTP '+r.status+(r.status===403?' (clearing the cache needs a team_admin key)':''))};
+$('f').onsubmit=async e=>{e.preventDefault();const text=$('q').value.trim();if(!text)return;
+ if(authMode==='required'&&!apiKey){add('a','Enter an API key first (left panel).');return}
+ $('q').value='';
  add('u',text);const msgs=[];if($('sys').value.trim())msgs.push({role:'system',content:$('sys').value.trim()});
  const turn=$('multi').checked?[...history,{role:'user',content:text}]:[{role:'user',content:text}];msgs.push(...turn);
  const body={messages:msgs,temperature:parseFloat($('temp').value||'0')};const m=$('model').value;if(m!=='auto')body.model=m;if($('maxt').value)body.max_tokens=parseInt($('maxt').value);
- const headers={'Content-Type':'application/json','X-Team-Id':team()};if($('bypass').checked)headers['X-Cache-Bypass']='true';
+ const headers={'Content-Type':'application/json',...hdr()};if($('bypass').checked)headers['X-Cache-Bypass']='true';
  $('send').disabled=true;const t0=performance.now();const d=add('a','...');
  const stream=$('stream').checked;if(stream){body.stream=true;body.stream_options={include_usage:true}}
  try{const r=await fetch('/v1/chat/completions',{method:'POST',headers,body:JSON.stringify(body)});const b=d.firstChild;
@@ -82,5 +103,5 @@ $('f').onsubmit=async e=>{e.preventDefault();const text=$('q').value.trim();if(!
     finishUp()}}}catch(err){d.firstChild.classList.add('err');d.firstChild.textContent='Network error: '+err}
  $('send').disabled=false;usage()};
 $('q').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();$('f').requestSubmit()}});
-models();usage();
+start();
 </script></body></html>

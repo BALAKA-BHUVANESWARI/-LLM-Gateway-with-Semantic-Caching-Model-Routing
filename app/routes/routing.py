@@ -1,9 +1,10 @@
 """Inspect the routing engine: what it has measured, and why it would route a request the way it would."""
-from fastapi import APIRouter, Header, Request
+from fastapi import APIRouter, Depends, Header, Request
 
 from ..errors import GatewayError
 from ..schemas.chat import ChatCompletionRequest
-from .chat import validate_team_id
+from ..security.deps import authorize
+from ..security.rbac import Principal, acting_team
 
 router = APIRouter()
 
@@ -16,8 +17,9 @@ def _routing(request: Request):
 
 
 @router.get("/v1/routing/stats")
-async def routing_stats(request: Request):
-    """Measured history per model and bucket, plus what the engine would currently expect for each configured model."""
+async def routing_stats(request: Request, _: Principal = Depends(authorize("stats"))):
+    """Measured history per model and bucket, plus what the engine would currently expect for each configured model.
+    Admin only: the counts are gateway-wide, so they describe every tenant's traffic."""
     r = _routing(request)
     expected: dict[str, dict] = {}
     for name, info in r.pricing.models.items():
@@ -34,6 +36,8 @@ async def routing_stats(request: Request):
 
 
 @router.post("/v1/routing/explain")
-async def routing_explain(body: ChatCompletionRequest, request: Request, x_team_id: str | None = Header(default=None)):
-    """Dry run: classify the request and score every candidate model. No provider is called and nothing is recorded."""
-    return _routing(request).explain(body, validate_team_id(x_team_id))
+async def routing_explain(body: ChatCompletionRequest, request: Request, x_team_id: str | None = Header(default=None),
+                          principal: Principal = Depends(authorize("explain"))):
+    """Dry run: classify the request and score every candidate model. No provider is called and nothing is recorded.
+    Always evaluated with the caller's own team policy."""
+    return _routing(request).explain(body, acting_team(principal, x_team_id))

@@ -93,7 +93,9 @@ def build_app(mode: str, cfg: RunConfig):
         "PRICING_FILE": "config/pricing.yaml", "ROUTING_ENABLED": str(routing).lower(),
         "DEFAULT_MODEL": cfg.strong_model, "CACHE_ENABLED": "false", "EVAL_DEBUG_HEADERS": "true",
         "CACHE_PREFIX": prefix, "SEMANTIC_THRESHOLD": str(cfg.threshold), "REDIS_URL": cfg.redis_url,
-        "LOG_LEVEL": "WARNING", "LIMITS_ENABLED": "false", **cfg.extra_env,
+        "LOG_LEVEL": "WARNING", "LIMITS_ENABLED": "false",
+        "AUTH_MODE": "off", "AUDIT_ENABLED": "false",    # an in-process harness nobody can reach: no keys to send, no audit file to pollute
+        **cfg.extra_env,
     }
     for key in ("ROUTING_CONFIG", "PROVIDER_TIMEOUT_S", "RETRY_MAX_ATTEMPTS", "BREAKER_FAILURE_THRESHOLD"):
         if os.environ.get(key):            # honour your .env: personal model allow-list, timeouts, retries

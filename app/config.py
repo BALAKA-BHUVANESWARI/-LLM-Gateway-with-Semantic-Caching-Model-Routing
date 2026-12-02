@@ -10,6 +10,8 @@ from typing import Literal, Mapping
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
+from .security.redact import redact_obj
+
 # provider -> (API key env var, base URL env var, default base URL). Keys are read from the
 # environment only and are never stored in Settings, logged, or returned to clients.
 PROVIDER_ENDPOINTS = {
@@ -131,6 +133,7 @@ class Settings(BaseModel):
     routing_config: Path = Path("config/routing.yaml")
     routing_stats_persist: bool = False      # ROUTING_STATS_PERSIST: keep routing statistics in Redis across restarts
     routing_stats_flush_s: float = 10.0      # at most one Redis write per this many seconds
+    security_config: Path = Path("config/security.yaml")   # SECURITY_CONFIG: auth mode, request limits, audit log, team access
 
 
 def load_settings(env: Mapping[str, str] | None = None) -> Settings:
@@ -166,6 +169,7 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
     s.routing_config = Path(env.get("ROUTING_CONFIG", s.routing_config))
     s.routing_stats_persist = env.get("ROUTING_STATS_PERSIST", "false").lower() in ("1", "true", "yes")
     s.routing_stats_flush_s = float(env.get("ROUTING_STATS_FLUSH_S", s.routing_stats_flush_s))
+    s.security_config = Path(env.get("SECURITY_CONFIG", s.security_config))
     c = s.cache
     c.enabled = env.get("CACHE_ENABLED", "true").lower() in ("1", "true", "yes")
     c.semantic_enabled = env.get("SEMANTIC_CACHE_ENABLED", "true").lower() in ("1", "true", "yes")
@@ -197,12 +201,13 @@ def load_pricing(path: Path) -> Pricing:
 
 
 class _JsonFormatter(logging.Formatter):
-    """One JSON object per line. Callers pass structured data via `extra={"fields": {...}}`."""
+    """One JSON object per line. Callers pass structured data via `extra={"fields": {...}}`.
+    Every line passes through the redactor: a secret that reaches a log call by mistake is scrubbed here."""
 
     def format(self, record: logging.LogRecord) -> str:
         out = {"ts": self.formatTime(record), "level": record.levelname, "event": record.getMessage()}
         out.update(getattr(record, "fields", {}))
-        return json.dumps(out)
+        return json.dumps(redact_obj(out), default=str)
 
 
 def setup_logging(level: str = "INFO") -> None:

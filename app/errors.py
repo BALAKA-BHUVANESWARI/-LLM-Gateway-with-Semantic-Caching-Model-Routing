@@ -7,6 +7,8 @@ import re
 import time
 from typing import Mapping
 
+from .security.redact import redact
+
 # provider error kinds
 RATE_LIMIT = "rate_limit"
 TIMEOUT = "timeout"
@@ -31,6 +33,7 @@ class ProviderError(Exception):
         retryable: bool = False,
         retry_after: float | None = None,
     ) -> None:
+        message = redact(message)   # upstream text may echo part of an API key; it reaches logs and sometimes clients
         super().__init__(f"[{provider}] {message}")
         self.provider = provider
         self.message = message
@@ -51,6 +54,7 @@ class GatewayError(Exception):
         *,
         error_type: str = "gateway_error",
         retry_after: float | None = None,
+        headers: Mapping[str, str] | None = None,
     ) -> None:
         super().__init__(message)
         self.status_code = status_code
@@ -58,6 +62,7 @@ class GatewayError(Exception):
         self.message = message
         self.error_type = error_type
         self.retry_after = retry_after
+        self.headers = dict(headers) if headers else None   # e.g. WWW-Authenticate on a 401
 
 
 def parse_retry_after(headers: Mapping[str, str], body_text: str = "") -> float | None:

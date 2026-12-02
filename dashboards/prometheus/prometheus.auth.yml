@@ -1,0 +1,17 @@
+# Used by docker-compose.secrets.yml: the same as prometheus.yml, but /metrics is scraped with the gateway's METRICS_TOKEN
+# (read from a mounted file; the token is never written in this YAML).
+global:
+  scrape_interval: 5s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: llm-gateway
+    metrics_path: /metrics
+    authorization:
+      type: Bearer
+      credentials_file: /etc/prometheus/metrics_token
+    static_configs:
+      - targets: ["app:8000"]
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]

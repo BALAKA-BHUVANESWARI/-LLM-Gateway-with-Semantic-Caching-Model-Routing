@@ -1,27 +1,17 @@
 import json
-import re
 import time
 import uuid
 
-from fastapi import APIRouter, Header, Request, Response
+from fastapi import APIRouter, Depends, Header, Request, Response
 from fastapi.responses import StreamingResponse
 
 from ..errors import GatewayError
 from ..schemas.chat import ChatCompletionRequest, ChatCompletionResponse
+from ..security.deps import authorize, security_of
+from ..security.rbac import Principal, acting_team, validate_team_id  # noqa: F401  (validate_team_id: kept importable from here)
+from ..security.validation import check_request
 
 router = APIRouter()
-TEAM_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
-
-
-def validate_team_id(value: str | None) -> str:
-    if value is None:
-        return "default"
-    if not TEAM_ID_PATTERN.match(value):
-        raise GatewayError(
-            400, "invalid_team_id", "X-Team-Id must be 1-64 characters: letters, digits, '_' or '-'",
-            error_type="invalid_request_error",
-        )
-    return value
 
 
 def parse_bypass(value: str | None) -> bool:
@@ -101,11 +91,13 @@ async def chat_completions(
     body: ChatCompletionRequest,
     request: Request,
     response: Response,
+    principal: Principal = Depends(authorize("chat")),
     x_team_id: str | None = Header(default=None),
     x_cache_bypass: str | None = Header(default=None),
     x_model_override: str | None = Header(default=None),
 ):
-    team_id = validate_team_id(x_team_id)
+    team_id = acting_team(principal, x_team_id)          # with AUTH_MODE=required: the key's team; a different X-Team-Id is refused
+    check_request(request, body, security_of(request).cfg, team_id)
     bypass = parse_bypass(x_cache_bypass)
     if body.stream:
         return await _stream_response(request, body, team_id, (x_model_override or "").strip() or None)

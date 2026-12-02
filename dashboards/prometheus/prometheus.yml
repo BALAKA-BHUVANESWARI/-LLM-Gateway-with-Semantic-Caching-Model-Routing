@@ -6,6 +6,11 @@ global:
 scrape_configs:
   - job_name: llm-gateway
     metrics_path: /metrics
+    # If the gateway sets METRICS_TOKEN (recommended with AUTH_MODE=required, because /metrics lists team names and budget use),
+    # give Prometheus the same token from a mounted FILE; never write the token in this YAML:
+    # authorization:
+    #   type: Bearer
+    #   credentials_file: /etc/prometheus/metrics_token
     static_configs:
       - targets: ["app:8000"]
   - job_name: prometheus

@@ -1,0 +1,14 @@
+# Keep secrets, history and bulky local data out of the build context (the Dockerfile copies only app/, config/ and router/).
+.git
+.env
+.env.*
+secrets/
+data/
+tests/
+eval/
+dashboards/
+**/__pycache__
+*.pyc
+.pytest_cache
+.venv
+.claude

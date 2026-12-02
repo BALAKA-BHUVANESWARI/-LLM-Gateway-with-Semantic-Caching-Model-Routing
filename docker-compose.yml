@@ -2,6 +2,8 @@
 #   gateway  http://localhost:8010  (docs: /docs, metrics: /metrics); change the host port with GATEWAY_PORT in .env
 #   Prometheus http://localhost:9090      Grafana http://localhost:3000  (admin / $GRAFANA_ADMIN_PASSWORD, default admin)
 # All published ports are bound to 127.0.0.1 only. Configuration comes from your shell or the git-ignored .env file.
+# Security (README "Security and multi-tenancy"): AUTH_MODE=off by default so local demos need no key. To require API keys set
+# AUTH_MODE=required and GATEWAY_ADMIN_KEY in .env, or keep the secrets in files: docker-compose.secrets.yml.
 services:
   app:
     build: .
@@ -29,8 +31,18 @@ services:
       BREAKER_FAILURE_THRESHOLD: ${BREAKER_FAILURE_THRESHOLD:-5}
       BREAKER_OPEN_S: ${BREAKER_OPEN_S:-30}
       FALLBACK_CROSS_TIER: ${FALLBACK_CROSS_TIER:-false}
+      AUTH_MODE: ${AUTH_MODE:-off}                              # off | required (every /v1 call then needs an API key)
+      GATEWAY_ADMIN_KEY: ${GATEWAY_ADMIN_KEY:-}                 # required when AUTH_MODE=required: 32+ random characters
+      GATEWAY_KEY_PEPPER: ${GATEWAY_KEY_PEPPER:-}               # recommended: keeps a stolen key store useless
+      METRICS_TOKEN: ${METRICS_TOKEN:-}                         # recommended: protects /metrics
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}                     # CIDRs of a reverse proxy in front of the gateway, if any
+      AUDIT_REDIS_STREAM: ${AUDIT_REDIS_STREAM:-true}           # audit events survive restarts and can be queried per team
+      AUDIT_LOG_PATH: ${AUDIT_LOG_PATH:-/srv/data/audit/audit.jsonl}   # tamper-evident file on the audit-data volume
     volumes:
       - ./eval/reports:/srv/eval/reports:ro        # last evaluation summary -> gateway_eval_* gauges
+      - audit-data:/srv/data/audit                 # the audit log (hash-chained JSONL) outlives the container
+    cap_drop: [ALL]                                # a web service needs no Linux capabilities
+    security_opt: ["no-new-privileges:true"]
     depends_on:
       redis: {condition: service_healthy}
     restart: unless-stopped
@@ -92,3 +104,4 @@ volumes:
   redis-data:
   prometheus-data:
   grafana-data:
+  audit-data:

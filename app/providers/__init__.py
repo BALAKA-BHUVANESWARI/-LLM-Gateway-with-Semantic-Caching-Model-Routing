@@ -5,6 +5,7 @@ import logging
 from typing import Mapping
 
 from ..config import PROVIDER_ENDPOINTS, Settings
+from ..security.credentials import read_secret
 from .anthropic import AnthropicProvider
 from .base import LLMProvider
 from .gemini import GeminiProvider
@@ -27,7 +28,7 @@ def build_providers(settings: Settings, env: Mapping[str, str]) -> dict[str, LLM
     """The mock provider is always available; real providers only when their key is set."""
     providers: dict[str, LLMProvider] = {"mock": MockProvider(settings.mock)}
     for name, (key_var, url_var, default_url) in PROVIDER_ENDPOINTS.items():
-        key = env.get(key_var)
+        key = read_secret(env, key_var)   # KEY or KEY_FILE (Docker/Kubernetes secrets); the value is registered for log scrubbing
         if not key:
             log.info("provider disabled (env var not set)", extra={"fields": {"provider": name, "env_var": key_var}})
             continue

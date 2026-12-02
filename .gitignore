@@ -9,3 +9,5 @@ eval/datasets/raw/
 eval/datasets/workload.jsonl
 eval/reports/**/raw/
 config/routing.local.yaml
+secrets/
+data/

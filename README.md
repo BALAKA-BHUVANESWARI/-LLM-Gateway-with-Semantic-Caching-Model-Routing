@@ -3,8 +3,9 @@
 OpenAI-compatible gateway in front of multiple LLM providers, built in seven phases.
 The full README (architecture, results, interview notes) is written in Phase 7.
 
-**Status: Phases 1-6, 8 and 9 complete** — proxy, providers, caching, routing, evaluation, reliability/limits, monitoring,
-streaming + tool calling, and the scored routing engine. Phases 10-11 (security/multi-tenancy, advanced evaluation) are planned.
+**Status: Phases 1-6 and 8-10 complete** — proxy, providers, caching, routing, evaluation, reliability/limits, monitoring,
+streaming + tool calling, the scored routing engine, and security/multi-tenancy (API keys, roles, audit log, abuse limits). Phase 11 (advanced evaluation) is planned.
+**Security is OFF by default** (so local demos need no key): read [Security and multi-tenancy](#security-and-multi-tenancy-phase-10) before putting the gateway on any port other people can reach.
 
 ## Run locally
 
@@ -48,13 +49,16 @@ survive restarts), `prometheus` (scrapes `app:8000/metrics` every 5 s, 15 d rete
 `dashboards/grafana/`, nothing to click). Start order is enforced with health-based `depends_on`; all services `restart: unless-stopped`; image tags are pinned.
 Ollama is intentionally not included: it would add a large service and model downloads, and the mock provider already covers keyless local runs.
 Put real keys in `.env` (copy `.env.example`); compose reads it automatically.
+The app container runs as an unprivileged user (uid 10001) with all Linux capabilities dropped and `no-new-privileges`; the audit log lives on the `audit-data` volume
+(`down -v` deletes it too). To keep the gateway's own secrets in files rather than environment variables, see `docker-compose.secrets.yml` (Security section below).
 
 ### Monitoring
 
-The dashboard (34 panels) covers: total requests and status codes, end-to-end latency (avg / P50 / P95), exact vs semantic hit rate, cache outcomes and misses,
+The dashboard (42 panels) covers: total requests and status codes, end-to-end latency (avg / P50 / P95), exact vs semantic hit rate, cache outcomes and misses,
 semantic similarity and rejections, estimated cost by model, tokens, cache and routing savings, model distribution, routing decisions, LLM latency by model,
 provider failures, retries, fallbacks, circuit breaker state, rate-limit violations, team budget usage, fail-open backend errors, and the last offline
-evaluation run's false-hit rate and cost savings (static gauges loaded from `eval/reports/threshold_0.96/summary.json`: *not live traffic*).
+evaluation run's false-hit rate and cost savings (static gauges loaded from `eval/reports/threshold_0.96/summary.json`: *not live traffic*), and a *Security and access* row
+(authentication outcomes, access denials by reason, address lockouts, audit events recorded and audit events that could not be stored).
 Metric labels are bounded (model/provider/route templates; `team` appears only on the budget gauge, and only for teams in `config/limits.yaml`, else `other`).
 
 Caveats: costs are estimates (simulated for mock models) and the routing saving is a counterfactual against `DEFAULT_MODEL`; percentiles come from histogram buckets;
@@ -87,7 +91,8 @@ Open **http://localhost:8010/ui** for a small chat playground (model picker, str
 Response headers: `X-Cache` (`HIT-EXACT` | `HIT-SEMANTIC` | `MISS`), `X-Cache-Similarity` (semantic hits), `X-Model-Used`, `X-Estimated-Cost-USD`,
 `X-Routing-Decision` (`classifier:complexity:source`, or `cache`), `X-Routing-Policy` (scored engine: the policy that chose the model), `X-Cost-Type`
 (`simulated` | `estimated`). Unsupported parameters (e.g. `logit_bias`, `n`) return HTTP 400 instead of being ignored. Other endpoints: `/health`,
-`/health/providers`, `/v1/models`, `/v1/routing/stats`, `/v1/routing/explain`, `/metrics`.
+`/health/providers`, `/v1/models`, `/v1/usage`, `/v1/routing/stats`, `/v1/routing/explain`, `/v1/whoami`, `/v1/keys`, `/v1/audit`, `/metrics`.
+With `AUTH_MODE=required` every `/v1` call also needs `Authorization: Bearer <key>` (and `X-Team-Id` is no longer how you pick a team).
 
 Provider errors map to: 429 (rate limit, with `Retry-After`), 504 (timeout), 502 (unavailable / bad
 upstream response / upstream auth), 400 (provider rejected request), 503 (provider not configured).
@@ -349,6 +354,102 @@ What this says, and what it does not:
 - **Conclusion: the default classifier stays `rules`.** Nothing here supports switching to ML, and a better router needs labels from *outcomes* (did the cheap model's answer pass a judge?), not from
   text-difficulty proxies. That is Phase 11. Limits: 211 training queries, proxy labels, intervals only cover resampling the queries, simulated cost = list prices x the priors above.
 
+## Security and multi-tenancy (Phase 10)
+
+**Two modes, and you choose.** `AUTH_MODE=off` (the shipped default, `config/security.yaml`) changes nothing for you: `X-Team-Id` is trusted, so *anyone who can reach the port can spend any
+team's budget, read its usage and clear its cache*. That is fine on your own machine and wrong on anything else (the gateway logs an `auth_disabled` warning at startup so it is never silent).
+`AUTH_MODE=required` makes every `/v1` call carry `Authorization: Bearer <key>`; the **team comes from the key**, and an `X-Team-Id` naming a different team is refused (403 `team_mismatch`).
+
+```powershell
+python -m app.security generate-key        # 1. a random value for GATEWAY_ADMIN_KEY (run it again for GATEWAY_KEY_PEPPER and METRICS_TOKEN)
+#   2. in .env:  AUTH_MODE=required   GATEWAY_ADMIN_KEY=<value>   GATEWAY_KEY_PEPPER=<value>   METRICS_TOKEN=<value>
+docker compose up -d --build               # 3. the gateway refuses to start if the admin key is missing, short (< 32 characters) or a placeholder
+$admin = @{ Authorization = "Bearer <GATEWAY_ADMIN_KEY>" }                       # 4. mint one key per person or application (shown ONCE)
+Invoke-RestMethod http://localhost:8010/v1/keys -Method Post -Headers $admin -ContentType application/json `
+  -Body (@{ team = "team-a"; role = "member"; name = "alice" } | ConvertTo-Json)
+Invoke-RestMethod http://localhost:8010/v1/whoami -Headers @{ Authorization = "Bearer <the new key>" }
+```
+The browser playground (`/ui`) asks for a key when the gateway needs one; it keeps it in the page's memory only (not in the URL, not in `localStorage`).
+`python scripts/demo_traffic.py --admin-key ...` creates short-lived keys for its demo teams and revokes them afterwards.
+
+**Keys.** `llmgw_<10 hex id>_<256-bit random secret>`. Redis stores only `HMAC-SHA256(pepper, id:secret)`, so a copy of Redis cannot call the gateway, and with a pepper kept outside Redis it
+cannot even be used to check guesses. (A slow password hash would add latency to every request and buys nothing for a 256-bit random secret.) Keys are looked up on every request, so **revocation
+takes effect on the next call**. Optional expiry (`expires_in_days`, or `default_key_ttl_days` in the config); `POST /v1/keys/{id}/rotate` issues a replacement and revokes the old key now or after
+`grace_s`. Unknown id, wrong secret and malformed key give the same 401 `invalid_api_key`; a revoked or expired key says so only after its secret has verified. If Redis is down, authentication **fails closed**
+(503, never "let them in"); only the admin key from the environment keeps working, so you can still get in. Changing the pepper invalidates every stored key.
+
+**Roles** (a key may be narrowed to fewer scopes, never more):
+
+| Role | Scopes | Meant for |
+|---|---|---|
+| `member` | `chat models usage explain` | an application or person using the gateway as their team |
+| `team_admin` | member + `cache keys audit` | runs a team: its keys (member / team_admin only), its cache, its audit trail |
+| `admin` | everything, including `stats health any_team` | the platform: all teams, `GET /v1/routing/stats`, `/health/providers`, `DELETE /v1/cache?all=true` |
+
+| Endpoint | Needs |
+|---|---|
+| `POST /v1/chat/completions`, `POST /v1/routing/explain`, `GET /v1/models` (only the models the team may use), `GET /v1/usage`, `GET /v1/whoami` | `chat`, `explain`, `models`, `usage`, any valid key |
+| `DELETE /v1/cache` (own team), `/v1/keys*` (own team), `GET /v1/audit` (own team) | `cache`, `keys`, `audit` |
+| the same for another team, `DELETE /v1/cache?all=true`, `GET /v1/routing/stats`, `/health/providers`, `/health/cache` | `any_team`, `stats`, `health` (admin) |
+| `/health`, `/ui`, `/docs`, `/openapi.json` | nothing (public); `/metrics` is public unless `METRICS_TOKEN` is set |
+
+A team admin cannot mint a key above their own role or in another team, and a key in another team looks exactly like one that does not exist (404). With `AUTH_MODE=off` the key and audit endpoints
+answer 409 `auth_disabled`: otherwise anyone could mint keys that become valid the day auth is switched on.
+
+**Tenant isolation.** The team is taken from the key and nowhere else, then used everywhere state is kept: the exact-cache key and the semantic-cache filter (a prompt cached by team A is never served to
+team B, whether repeated word for word or by meaning), rate-limit buckets and budgets, usage, the model allow-list, `explain`, key management and the audit trail. `DELETE /v1/cache` clears one team's entries
+(a team admin only their own) and never touches keys or audit, which live under their own Redis prefixes (`<prefix>-auth:`, `<prefix>-audit:`). Isolation is tested, not assumed:
+`tests/integration/test_auth_redis.py` runs against real Redis and checks exact and semantic isolation across teams, that a spoofed `X-Team-Id` reaches neither the cache nor the provider, per-team limits and usage,
+and the scope of invalidation; `test_auth_api.py` runs the same matrix for every endpoint and role. Removing an authorization check on purpose (mutation testing) makes those tests fail.
+
+**Abuse protection** (applies to every caller, **including with `AUTH_MODE=off`**; the limits are in `config/security.yaml`). A request body above `max_body_bytes` (1 MiB) is refused with 413 *while it is read*,
+not afterwards; chat requests are checked for message count and size, tool-schema size, stop sequences and `max_tokens` (default ceiling 8192, which a team may lower) *before* any provider is called or a token reserved.
+Per team: `allow_streaming`, `allow_tools`, `max_tokens`. Wrong keys from one address (10 in 5 minutes by default) lock that address out for 5 minutes (429 with `Retry-After`, valid keys included); only keys that fail
+to verify count, so a client retrying with a revoked key cannot lock anyone out. Behind a reverse proxy set `TRUSTED_PROXIES` (CIDRs): only then is `X-Forwarded-For` believed, and only real IP addresses from it are used.
+Every response carries `X-Content-Type-Options`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, a request id (`X-Request-ID`; a caller's own is kept only if it is 8-64 safe characters) and, for `/v1`, `Cache-Control: no-store`.
+
+**Audit log.** One event per API call plus the security events (failed login, lockout, access denied, rejected request, key created / rotated / revoked, cache invalidated, audit read). An event says *who*
+(team, key id, role), *what* (method, path, status, outcome), *when*, *from where* (address, request id) and a few facts about the call (model, cache result, routing, estimated cost): **never a prompt, an answer or a key**
+(forbidden fields are dropped, secrets are redacted, strings are clipped). Sinks: the `gateway.audit` logger (`docker compose logs app`), an in-memory ring, an append-only **hash-chained file**
+(`AUDIT_LOG_PATH`: each record contains the hash of the previous one, so editing or deleting a record in the middle is detectable) and Redis streams per team (`AUDIT_REDIS_STREAM=true`: they survive restarts and are what
+`GET /v1/audit` reads). `GET /v1/audit?team=&type=&since=&limit=` returns them: a team admin sees their own team, an admin any team (what an admin does *to* a team appears in that team's trail). Docker enables both durable sinks.
+```powershell
+docker compose exec app python -m app.security audit-verify /srv/data/audit/audit.jsonl     # RESULT: chain intact | TAMPERED OR CORRUPT (file, line)
+```
+Repeated failure events from one source are folded (a bad-key flood produces a handful of events and a counter, `gateway_audit_suppressed_total`, not thousands of lines). Audit writes never block or fail a request
+(they fail open and are counted in `gateway_audit_write_failures_total`; the dashboard has a panel for it). `audit.requests: denied` records only refused or failed calls, `off` none; security events are always kept.
+
+**Secrets.** The admin key, pepper, metrics token and provider keys come from the environment or, if `NAME_FILE` is set, from that file (Docker and Kubernetes secrets). `docker-compose.secrets.yml` wires this for the
+gateway's own three secrets and gives Prometheus the metrics token as a file as well. Nothing secret is in YAML or in git (`secrets/` and `.env` are git-ignored and kept out of the Docker build context).
+Every value read this way is registered for scrubbing, and the shapes of known keys (`gsk_`, `sk-`, `AIza`, `llmgw_`, `Bearer ...`, `api_key=...`) are redacted from log lines and provider error messages even if nobody registered them,
+because some providers echo the key back in their errors. Typos in `security.yaml` stop the gateway at startup instead of being ignored. (YAML trap: an unquoted `off` is the boolean *false*; `auth.mode` and `audit.requests` accept it.)
+
+**Metrics** (no team, key or address is ever a label): `gateway_auth_requests_total{result}`, `gateway_auth_lockouts_total`, `gateway_access_denied_total{reason}`, `gateway_audit_events_total{type,outcome}`,
+`gateway_audit_write_failures_total{sink}`, `gateway_audit_suppressed_total{type}`, charted in the *Security and access* row of the dashboard.
+
+**What this does not do (read before relying on it):**
+- **No TLS.** Keys travel in a header: put the gateway behind a TLS-terminating proxy (and set `TRUSTED_PROXIES`) before exposing it beyond localhost. Docker publishes every port on `127.0.0.1` only.
+- **Keys are static bearer secrets**, one identity per key: no SSO/OIDC, no per-end-user identity, no scopes beyond the table above. The admin key from the environment is a root credential that cannot be revoked without a restart.
+- **The lockout is in memory, per gateway process** (several instances each count separately). It makes guessing a 256-bit secret no easier, which was never feasible; it exists mostly to keep the audit log readable.
+- **Redis has no password and holds cached answers in plaintext** (separated per team by key, not encrypted). Anyone who can reach Redis can read every team's cache and, without a pepper, hash-check keys. Compose publishes it on `127.0.0.1` for local pytest: do not expose it.
+- **Audit tail truncation is only detectable** against a head hash you saved earlier (`audit-verify` prints it); someone with write access to the file can drop its last records. The Redis copy is a second witness, not a tamper-proof one.
+- **Every team shares the same provider API keys**, so one team's spend is one account's spend: the per-team budgets are the control. There is no per-key rate limit (limits are per team).
+- `/docs` and `/openapi.json` are public (they describe the API, not your data); `/metrics` lists team names and budgets until you set `METRICS_TOKEN`.
+- There has been no external penetration test. The tests drive the ASGI app directly, against real Redis for the isolation checks, plus the one Docker run described below.
+
+**Verified live** (Docker stack rebuilt with the non-root image, 2026-12-02 to 2026-12-03; every request used mock models, so no provider quota was spent): with `AUTH_MODE=required` a script ran 48 checks against the real
+containers and Redis: nine endpoints answer 401 to an anonymous caller (naming a team in `X-Team-Id` is not credentials) while `/health` stays public; a team-B key gets a MISS for a prompt team A had cached and a
+403 when it claims team A; a member cannot clear a cache, read stats or audit, and a team admin can clear only their own team's cache (team A's entry survived); rotating or revoking a key takes effect on the next call; a
+team admin sees only their own team's audit events; ten wrong keys lock the address (429, also for a valid key, `Retry-After` set); a 2 MiB body and a chunked 3 MB body without `Content-Length` both get 413; streaming works
+with a key. The container runs as uid 10001 and the audit file's hash chain verified (118 records, written across three process lifetimes: a start and two restarts). Searching the container logs, the audit file, `GET /v1/audit`, `/v1/keys`, `/metrics`,
+`/openapi.json`, the Redis audit streams and the key store for the real provider keys from `.env` and for the throwaway admin key, pepper and metrics token found **no occurrence**. The playground signed in and out under its
+Content-Security-Policy, kept nothing in `localStorage`/`sessionStorage` or the URL, and the PowerShell commands above work on Windows PowerShell 5.1 (with a real key in place of the placeholders). With `docker-compose.secrets.yml` the secrets were read from
+`/run/secrets` by the non-root user (none in the container environment), `/metrics` answered 401 without the token, and Prometheus scraped it with the token from a file (target `up`). The stack was then restored to its default
+(`AUTH_MODE=off`) and the throwaway secrets and test keys were deleted.
+**Not verified live:** Grafana's new panels were not looked at (the Grafana admin login in this environment does not work, which is unrelated to this change): their queries were validated against Prometheus by the e2e test and
+Grafana logged no provisioning error. No real provider was called, so scrubbing of a key *echoed by a provider* is covered by tests that fake the upstream, not by a real one. Several gateway instances, a TLS proxy in front, and hostile
+clients on a real network were not tried.
+
 ## Tests
 
 Cache tests need Redis Stack: `docker compose up -d redis` (they skip automatically if it is unreachable).
@@ -358,6 +459,13 @@ python -m pytest
 ```
 No real API calls are made (httpx `MockTransport` + the mock provider).
 
+The suite has 576 tests. Phase 10 added 167: unit tests for keys, secrets and redaction, the audit chain, the security config, client-address handling and the deployment files (`tests/unit/test_security_*.py`);
+API tests for every endpoint and role with an in-memory key store (`test_auth_api.py`, `test_security_audit_api.py`, no Redis needed); `test_auth_redis.py` against real Redis (keys surviving a restart,
+cache and limit isolation between teams, audit streams, the audit file's chain check through the CLI); and two more checks in `tests/e2e/`. In the last full run, on the final code, 574 passed, 1 was skipped and 1 failed. `tests/e2e/` checks a *running* stack and
+skips when it is down; with `AUTH_MODE=required` pass `GATEWAY_API_KEY` (a member key) and, if set, `METRICS_TOKEN`. The skipped test only runs against such a stack. The failure is
+`test_grafana_datasource_and_dashboard_are_provisioned`, which logs in to Grafana as `admin` with `$GRAFANA_ADMIN_PASSWORD` (default `admin`) and fails when the Grafana volume holds a different admin password, as it does
+on the author's machine: it says nothing about the gateway.
+
 ## Current limitations
 
-Message content must be text (no images/audio); one choice per request; cached answers are never streamed. The limits and breaker state are per-Redis / per-process respectively (breaker state is in-memory, so each gateway process has its own).
+Message content must be text (no images/audio); one choice per request; cached answers are never streamed. Security is **off by default** and, once on, has the limits listed under *What this does not do* in the Security section (no TLS, static bearer keys, in-memory lockout, unauthenticated Redis). The limits and breaker state are per-Redis / per-process respectively (breaker state is in-memory, so each gateway process has its own).
