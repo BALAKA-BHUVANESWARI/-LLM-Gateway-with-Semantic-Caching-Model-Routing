@@ -10,7 +10,7 @@ from ..config import ModelInfo, Pricing, RoutingConfig, TeamPolicy
 from ..errors import GatewayError
 from ..providers.base import estimate_tokens
 from ..schemas.chat import ChatCompletionRequest
-from .engine import DecisionEngine, Ranking
+from .engine import DecisionEngine, Ranking, expected_cost_usd, expected_output_tokens
 from .policy import PolicyCatalog, objective_to_policy_name
 from .profiles import ProfileBook
 from .rules import Classification, classify_rules
@@ -37,6 +37,7 @@ class RoutingDecision:
     policy: str = ""                     # scored engine: the routing policy that decided
     p_hard: float | None = None          # classifier's probability that the query is hard (None when it gives no probability)
     ranking: Ranking | None = field(default=None, repr=False)   # scored engine: every candidate with its score
+    price_guard: dict | None = None      # tiered engine: set when the cheap-tier pick was replaced because it was not expected to cost less
 
     @property
     def label(self) -> str:
@@ -133,16 +134,23 @@ class ModelRouter:
         # mock models only take part in auto-routing when no real provider can serve the team
         return real or usable
 
-    def _order(self, candidates: list[tuple[str, ModelInfo]], objective: str) -> list[str]:
-        def cost(item):  # blended list price per 1M tokens
+    def _expected_cost(self, name: str, info: ModelInfo, complexity: str, input_tokens: int, max_tokens: int | None) -> float:
+        """What this request is expected to cost on this model: its real prices times the expected output length (the profile's prior, blended
+        with measured history). Reasoning models bill hidden tokens, so how much a model writes matters as much as its price per token."""
+        return expected_cost_usd(info, input_tokens, expected_output_tokens(self.stats.estimate(name, complexity), max_tokens))
+
+    def _order(self, candidates: list[tuple[str, ModelInfo]], objective: str, expected=None) -> list[str]:
+        def blended(item):  # blended list price per 1M tokens
             return item[1].input_per_1m + item[1].output_per_1m
 
         if objective == "latency":
             # models with measured latency first (fastest first); unmeasured ones by price
             key = lambda it: (it[0] not in self._latency_ewma,  # noqa: E731
-                              self._latency_ewma.get(it[0], 0.0), cost(it))
+                              self._latency_ewma.get(it[0], 0.0), blended(it))
+        elif expected is not None:
+            key = lambda it: (expected(it), blended(it))  # noqa: E731  cheapest per answer; the list price only breaks ties
         else:
-            key = cost
+            key = blended
         return [name for name, _ in sorted(candidates, key=key)]
 
     def route(self, request: ChatCompletionRequest, team: str) -> RoutingDecision:
@@ -159,20 +167,57 @@ class ModelRouter:
         if policy.forced_tier:
             wanted = policy.forced_tier
             reason = f"team policy forces tier={wanted}; {note}"
+        objective = policy.objective or "cost"
+        input_tokens = self._input_tokens(request)
+        info = dict(pool)
+
+        def expected(item: tuple[str, ModelInfo]) -> float:
+            return self._expected_cost(item[0], item[1], classification.label, input_tokens, request.max_tokens)
+
+        def tier_models(tier: str) -> list[tuple[str, ModelInfo]]:
+            return [(n, i) for n, i in pool if i.tier == tier]
+
         for tier in (wanted, "cheap" if wanted == "strong" else "strong"):
-            names = self._order([(n, i) for n, i in pool if i.tier == tier], policy.objective or "cost")
+            names = self._order(tier_models(tier), objective, expected)
             if names:
                 if tier != wanted:
                     reason += f"; no {wanted} model available, degraded to {tier}"
+                guard = None
+                if tier == "cheap" and objective == "cost" and not policy.forced_tier and self.cfg.require_saving:
+                    # A tier is a label, not a price. The cheap pick must be expected to cost LESS per answer than the strong model it replaces,
+                    # otherwise it only lowers quality (a team that wants speed or a fixed tier is not second-guessed).
+                    strong = self._order(tier_models("strong"), "cost", expected)
+                    if strong:
+                        cheap_usd, strong_usd = expected((names[0], info[names[0]])), expected((strong[0], info[strong[0]]))
+                        if cheap_usd >= strong_usd:
+                            guard = {"replaced": names[0], "by": strong[0], "replaced_cost_usd": round(cheap_usd, 8),
+                                     "by_cost_usd": round(strong_usd, 8)}
+                            reason += (f"; price guard: {names[0]} (cheap tier) is expected to cost ${cheap_usd:.6f} per answer, not less than "
+                                       f"{strong[0]} (strong tier, ${strong_usd:.6f}), so {strong[0]} answers")
+                            names, tier = strong, "strong"
                 alternatives = names[1:]
-                if self.cross_tier_fallback and tier == wanted:
+                if self.cross_tier_fallback and (tier == wanted or guard):
                     other = "cheap" if tier == "strong" else "strong"
-                    alternatives += self._order([(n, i) for n, i in pool if i.tier == other], policy.objective or "cost")
+                    alternatives += self._order(tier_models(other), objective, expected)
                 return RoutingDecision(
                     names[0], "auto", classification.classifier, classification.label, tier,
-                    f"{reason}; objective={policy.objective}", classify_ms, tuple(alternatives),
+                    f"{reason}; objective={policy.objective}", classify_ms, tuple(alternatives), price_guard=guard,
                 )
         raise GatewayError(503, "no_routable_model", "No configured model is available for this team")
+
+    def price_inversions(self, team: str = "", complexity: str = "easy", input_tokens: int = 100) -> list[dict]:
+        """Cheap-tier models that are expected to cost at least as much per answer as some strong-tier model of the same pool: a "cheap"
+        label that does not save money. Priced like a routing decision (real prices x expected output length) for a typical short prompt."""
+        priced = [(n, i, self._expected_cost(n, i, complexity, input_tokens, None)) for n, i in self._pool(team)]
+        out = []
+        for name, info, cost in priced:
+            if info.tier != "cheap":
+                continue
+            no_dearer = sorted((c, n) for n, i, c in priced if i.tier == "strong" and c <= cost)
+            if no_dearer:
+                out.append({"cheap_model": name, "cheap_cost_usd": round(cost, 8),
+                            "strong_model": no_dearer[0][1], "strong_cost_usd": round(no_dearer[0][0], 8)})
+        return out
 
     # ---- scored engine ------------------------------------------------------------
     @staticmethod
@@ -215,7 +260,8 @@ class ModelRouter:
                      "classification": {"classifier": d.classifier, "complexity": d.complexity, "p_hard": d.p_hard,
                                         "classify_ms": round(d.classify_ms, 3)},
                      "decision": {"model": d.model, "tier": d.tier, "policy": d.policy or None,
-                                  "reason": d.reason, "fallbacks": list(d.alternatives)}}
+                                  "reason": d.reason, "fallbacks": list(d.alternatives), "price_guard": d.price_guard},
+                     "price_inversions": self.price_inversions(team)}
         if d.ranking is not None:
             r = d.ranking
             out["policy"] = r.policy.describe()

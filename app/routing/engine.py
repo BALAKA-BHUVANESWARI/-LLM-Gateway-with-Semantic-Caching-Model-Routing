@@ -31,6 +31,17 @@ def saturate(x: float) -> float:
     return x / (1.0 + x) if x > 0 else 0.0
 
 
+def expected_output_tokens(est: Estimate, max_tokens: int | None) -> float:
+    """The answer length to expect: the profile's prior blended with measured history, never more than the request allows."""
+    return min(est.out_tokens, float(max_tokens)) if max_tokens else est.out_tokens
+
+
+def expected_cost_usd(info: ModelInfo, input_tokens: int, out_tokens: float) -> float:
+    """What one request is expected to cost on a model: its real prices times the tokens in and the tokens expected out. Both engines use
+    this, so "cheaper" means the same thing everywhere."""
+    return (input_tokens * info.input_per_1m + out_tokens * info.output_per_1m) / 1_000_000
+
+
 @dataclass
 class Candidate:
     model: str
@@ -106,8 +117,8 @@ class DecisionEngine:
             quality = (1 - p_hard) * self.stats.estimate(name, "easy").quality + p_hard * self.stats.estimate(name, "hard").quality
         else:
             quality = est.quality
-        out_tokens = min(est.out_tokens, float(max_tokens)) if max_tokens else est.out_tokens
-        cost = (input_tokens * info.input_per_1m + out_tokens * info.output_per_1m) / 1_000_000
+        out_tokens = expected_output_tokens(est, max_tokens)
+        cost = expected_cost_usd(info, input_tokens, out_tokens)
         latency = est.latency(policy.latency_stat)
         terms = {
             "quality": policy.w_quality * quality,

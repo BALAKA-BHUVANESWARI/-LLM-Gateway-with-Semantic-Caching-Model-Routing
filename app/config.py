@@ -43,6 +43,14 @@ class CacheSettings(BaseModel):
     semantic_threshold: float = Field(default=0.96, ge=0, le=1)  # raised from 0.92 after Phase 4 false-hit measurements
     max_temperature: float = 0.3  # requests above this (or without temperature) are not cached
     embedding_model: str = "sentence-transformers/all-MiniLM-L6-v2"
+    # Second check of semantic hits, off by default (app/cache/verifier.py). A cross-encoder reads the new and the cached question together;
+    # the hit is served only if it says "same question" with at least `verifier_threshold`.
+    verifier_enabled: bool = False
+    verifier_model: str = "cross-encoder/quora-distilroberta-base"
+    verifier_revision: str = "f62e7a4b20b97195c2868e53ec59126df5eac743"   # pinned: the commit that was evaluated; "" = newest
+    verifier_threshold: float = Field(default=0.5, ge=0, le=1)             # 0.5 is the model's own decision boundary
+    verifier_timeout_ms: int = Field(default=400, ge=1)                    # queue time counts; a slower answer is a miss
+    verifier_concurrency: int = Field(default=2, ge=1)                     # predictions running at once
 
 
 class TeamPolicy(BaseModel):
@@ -87,6 +95,9 @@ class RoutingConfig(BaseModel):
     teams: dict[str, TeamPolicy] = Field(default_factory=dict)
     policies: dict[str, PolicySpec] = Field(default_factory=dict)
     profiles_path: Path = Path("config/model_profiles.yaml")
+    # Tiered engine: an easy question goes to a cheap-tier model only if that model is expected to cost LESS per answer than the cheapest strong-tier
+    # model (real prices x expected output length); otherwise the strong model answers. False = trust the tier labels. The scored engine ignores it.
+    require_saving: bool = True
 
 
 class ReliabilitySettings(BaseModel):
@@ -182,6 +193,17 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
     c.semantic_threshold = float(env.get("SEMANTIC_THRESHOLD", c.semantic_threshold))
     c.max_temperature = float(env.get("CACHE_MAX_TEMPERATURE", c.max_temperature))
     c.embedding_model = env.get("EMBEDDING_MODEL", c.embedding_model)
+    c.verifier_enabled = env.get("CACHE_VERIFIER_ENABLED", "false").lower() in ("1", "true", "yes")
+    c.verifier_model = env.get("CACHE_VERIFIER_MODEL", c.verifier_model)
+    c.verifier_revision = env.get("CACHE_VERIFIER_REVISION", c.verifier_revision)
+    c.verifier_threshold = float(env.get("CACHE_VERIFIER_THRESHOLD", c.verifier_threshold))
+    c.verifier_timeout_ms = int(env.get("CACHE_VERIFIER_TIMEOUT_MS", c.verifier_timeout_ms))
+    c.verifier_concurrency = int(env.get("CACHE_VERIFIER_CONCURRENCY", c.verifier_concurrency))
+    # Environment values bypass the field constraints above, and a threshold below 0 would accept every candidate without saying so.
+    if not 0.0 <= c.verifier_threshold <= 1.0:
+        raise ValueError(f"CACHE_VERIFIER_THRESHOLD must be between 0 and 1, not {c.verifier_threshold}")
+    if c.verifier_timeout_ms < 1 or c.verifier_concurrency < 1:
+        raise ValueError("CACHE_VERIFIER_TIMEOUT_MS and CACHE_VERIFIER_CONCURRENCY must be at least 1")
     return s
 
 
@@ -231,6 +253,11 @@ def load_routing(path: Path, env: Mapping[str, str] | None = None) -> RoutingCon
         if env["ROUTING_ENGINE"] not in ("tiered", "scored"):
             raise ValueError(f"ROUTING_ENGINE must be tiered or scored, not {env['ROUTING_ENGINE']!r}")
         cfg.engine = env["ROUTING_ENGINE"]  # type: ignore[assignment]
+    if env.get("ROUTING_REQUIRE_SAVING"):
+        value = env["ROUTING_REQUIRE_SAVING"].strip().lower()
+        if value not in ("true", "false", "1", "0", "yes", "no"):
+            raise ValueError(f"ROUTING_REQUIRE_SAVING must be true or false, not {env['ROUTING_REQUIRE_SAVING']!r}")
+        cfg.require_saving = value in ("true", "1", "yes")
     if env.get("ROUTING_PROFILES"):
         cfg.profiles_path = Path(env["ROUTING_PROFILES"])
     return cfg

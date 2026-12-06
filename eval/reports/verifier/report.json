@@ -1,0 +1,1549 @@
+{
+  "verifier": {
+    "model": "cross-encoder/quora-distilroberta-base",
+    "revision": "f62e7a4b20b97195c2868e53ec59126df5eac743",
+    "threshold": 0.5
+  },
+  "cosine_thresholds": [
+    0.8,
+    0.86,
+    0.92,
+    0.96
+  ],
+  "groups": {
+    "handwritten": {
+      "pairs": 109,
+      "equivalent": 49,
+      "different": 60,
+      "guards": true,
+      "verifier_threshold": 0.5,
+      "by_cosine": [
+        {
+          "cosine": 0.8,
+          "candidates": 74,
+          "equivalent": 44,
+          "different": 30,
+          "without_verifier": {
+            "correct": 44,
+            "false": 30,
+            "false_hit_rate": 0.4054
+          },
+          "with_verifier": {
+            "correct": 33,
+            "false": 2,
+            "false_hit_rate": 0.0571
+          },
+          "lost_hits": {
+            "k": 11,
+            "n": 44,
+            "rate": 0.25,
+            "ci95": [
+              0.1457,
+              0.3944
+            ]
+          },
+          "wrong_hits_stopped": {
+            "k": 28,
+            "n": 30,
+            "rate": 0.9333,
+            "ci95": [
+              0.7868,
+              0.9815
+            ]
+          }
+        },
+        {
+          "cosine": 0.86,
+          "candidates": 53,
+          "equivalent": 34,
+          "different": 19,
+          "without_verifier": {
+            "correct": 34,
+            "false": 19,
+            "false_hit_rate": 0.3585
+          },
+          "with_verifier": {
+            "correct": 25,
+            "false": 2,
+            "false_hit_rate": 0.0741
+          },
+          "lost_hits": {
+            "k": 9,
+            "n": 34,
+            "rate": 0.2647,
+            "ci95": [
+              0.146,
+              0.4312
+            ]
+          },
+          "wrong_hits_stopped": {
+            "k": 17,
+            "n": 19,
+            "rate": 0.8947,
+            "ci95": [
+              0.6861,
+              0.9706
+            ]
+          }
+        },
+        {
+          "cosine": 0.92,
+          "candidates": 27,
+          "equivalent": 16,
+          "different": 11,
+          "without_verifier": {
+            "correct": 16,
+            "false": 11,
+            "false_hit_rate": 0.4074
+          },
+          "with_verifier": {
+            "correct": 15,
+            "false": 2,
+            "false_hit_rate": 0.1176
+          },
+          "lost_hits": {
+            "k": 1,
+            "n": 16,
+            "rate": 0.0625,
+            "ci95": [
+              0.0111,
+              0.2833
+            ]
+          },
+          "wrong_hits_stopped": {
+            "k": 9,
+            "n": 11,
+            "rate": 0.8182,
+            "ci95": [
+              0.523,
+              0.9486
+            ]
+          }
+        },
+        {
+          "cosine": 0.96,
+          "candidates": 10,
+          "equivalent": 8,
+          "different": 2,
+          "without_verifier": {
+            "correct": 8,
+            "false": 2,
+            "false_hit_rate": 0.2
+          },
+          "with_verifier": {
+            "correct": 7,
+            "false": 0,
+            "false_hit_rate": 0.0
+          },
+          "lost_hits": {
+            "k": 1,
+            "n": 8,
+            "rate": 0.125,
+            "ci95": [
+              0.0224,
+              0.4709
+            ]
+          },
+          "wrong_hits_stopped": {
+            "k": 2,
+            "n": 2,
+            "rate": 1.0,
+            "ci95": [
+              0.3424,
+              1.0
+            ]
+          }
+        }
+      ],
+      "curve_cosine": 0.8,
+      "curve": [
+        {
+          "verifier_threshold": 0.1,
+          "lost_hits": {
+            "k": 5,
+            "n": 44,
+            "rate": 0.1136,
+            "ci95": [
+              0.0495,
+              0.2398
+            ]
+          },
+          "wrong_hits_stopped": {
+            "k": 27,
+            "n": 30,
+            "rate": 0.9,
+            "ci95": [
+              0.7438,
+              0.9654
+            ]
+          }
+        },
+        {
+          "verifier_threshold": 0.2,
+          "lost_hits": {
+            "k": 7,
+            "n": 44,
+            "rate": 0.1591,
+            "ci95": [
+              0.0793,
+              0.2937
+            ]
+          },
+          "wrong_hits_stopped": {
+            "k": 28,
+            "n": 30,
+            "rate": 0.9333,
+            "ci95": [
+              0.7868,
+              0.9815
+            ]
+          }
+        },
+        {
+          "verifier_threshold": 0.3,
+          "lost_hits": {
+            "k": 8,
+            "n": 44,
+            "rate": 0.1818,
+            "ci95": [
+              0.0951,
+              0.3196
+            ]
+          },
+          "wrong_hits_stopped": {
+            "k": 28,
+            "n": 30,
+            "rate": 0.9333,
+            "ci95": [
+              0.7868,
+              0.9815
+            ]
+          }
+        },
+        {
+          "verifier_threshold": 0.4,
+          "lost_hits": {
+            "k": 9,
+            "n": 44,
+            "rate": 0.2045,
+            "ci95": [
+              0.1115,
+              0.345
+            ]
+          },
+          "wrong_hits_stopped": {
+            "k": 28,
+            "n": 30,
+            "rate": 0.9333,
+            "ci95": [
+              0.7868,
+              0.9815
+            ]
+          }
+        },
+        {
+          "verifier_threshold": 0.5,
+          "lost_hits": {
+            "k": 11,
+            "n": 44,
+            "rate": 0.25,
+            "ci95": [
+              0.1457,
+              0.3944
+            ]
+          },
+          "wrong_hits_stopped": {
+            "k": 28,
+            "n": 30,
+            "rate": 0.9333,
+            "ci95": [
+              0.7868,
+              0.9815
+            ]
+          }
+        },
+        {
+          "verifier_threshold": 0.6,
+          "lost_hits": {
+            "k": 14,
+            "n": 44,
+            "rate": 0.3182,
+            "ci95": [
+              0.2,
+              0.4656
+            ]
+          },
+          "wrong_hits_stopped": {
+            "k": 28,
+            "n": 30,
+            "rate": 0.9333,
+            "ci95": [
+              0.7868,
+              0.9815
+            ]
+          }
+        },
+        {
+          "verifier_threshold": 0.7,
+          "lost_hits": {
+            "k": 14,
+            "n": 44,
+            "rate": 0.3182,
+            "ci95": [
+              0.2,
+              0.4656
+            ]
+          },
+          "wrong_hits_stopped": {
+            "k": 28,
+            "n": 30,
+            "rate": 0.9333,
+            "ci95": [
+              0.7868,
+              0.9815
+            ]
+          }
+        },
+        {
+          "verifier_threshold": 0.8,
+          "lost_hits": {
+            "k": 14,
+            "n": 44,
+            "rate": 0.3182,
+            "ci95": [
+              0.2,
+              0.4656
+            ]
+          },
+          "wrong_hits_stopped": {
+            "k": 28,
+            "n": 30,
+            "rate": 0.9333,
+            "ci95": [
+              0.7868,
+              0.9815
+            ]
+          }
+        },
+        {
+          "verifier_threshold": 0.9,
+          "lost_hits": {
+            "k": 18,
+            "n": 44,
+            "rate": 0.4091,
+            "ci95": [
+              0.2769,
+              0.5559
+            ]
+          },
+          "wrong_hits_stopped": {
+            "k": 28,
+            "n": 30,
+            "rate": 0.9333,
+            "ci95": [
+              0.7868,
+              0.9815
+            ]
+          }
+        }
+      ],
+      "by_kind": [
+        {
+          "category": "antonym",
+          "equivalent": 0,
+          "different": 10,
+          "blocked_by_guards": 0,
+          "candidates": 7,
+          "rejected": 5,
+          "mean_score": 0.319
+        },
+        {
+          "category": "attribute",
+          "equivalent": 0,
+          "different": 4,
+          "blocked_by_guards": 0,
+          "candidates": 2,
+          "rejected": 2,
+          "mean_score": 0.031
+        },
+        {
+          "category": "casing_and_punctuation",
+          "equivalent": 2,
+          "different": 0,
+          "blocked_by_guards": 0,
+          "candidates": 2,
+          "rejected": 1,
+          "mean_score": 0.507
+        },
+        {
+          "category": "entity_swap",
+          "equivalent": 0,
+          "different": 19,
+          "blocked_by_guards": 0,
+          "candidates": 5,
+          "rejected": 5,
+          "mean_score": 0.002
+        },
+        {
+          "category": "method",
+          "equivalent": 0,
+          "different": 1,
+          "blocked_by_guards": 0,
+          "candidates": 1,
+          "rejected": 1,
+          "mean_score": 0.002
+        },
+        {
+          "category": "negation",
+          "equivalent": 0,
+          "different": 1,
+          "blocked_by_guards": 1,
+          "candidates": 0,
+          "rejected": 0,
+          "mean_score": null
+        },
+        {
+          "category": "numbers",
+          "equivalent": 0,
+          "different": 3,
+          "blocked_by_guards": 3,
+          "candidates": 0,
+          "rejected": 0,
+          "mean_score": null
+        },
+        {
+          "category": "one_word_differs",
+          "equivalent": 0,
+          "different": 5,
+          "blocked_by_guards": 0,
+          "candidates": 2,
+          "rejected": 2,
+          "mean_score": 0.002
+        },
+        {
+          "category": "operation",
+          "equivalent": 0,
+          "different": 1,
+          "blocked_by_guards": 0,
+          "candidates": 0,
+          "rejected": 0,
+          "mean_score": null
+        },
+        {
+          "category": "ordinal",
+          "equivalent": 0,
+          "different": 1,
+          "blocked_by_guards": 0,
+          "candidates": 0,
+          "rejected": 0,
+          "mean_score": null
+        },
+        {
+          "category": "paraphrase",
+          "equivalent": 38,
+          "different": 0,
+          "blocked_by_guards": 0,
+          "candidates": 37,
+          "rejected": 9,
+          "mean_score": 0.734
+        },
+        {
+          "category": "paraphrase_low_overlap",
+          "equivalent": 8,
+          "different": 0,
+          "blocked_by_guards": 0,
+          "candidates": 4,
+          "rejected": 1,
+          "mean_score": 0.793
+        },
+        {
+          "category": "platform",
+          "equivalent": 0,
+          "different": 2,
+          "blocked_by_guards": 0,
+          "candidates": 2,
+          "rejected": 2,
+          "mean_score": 0.001
+        },
+        {
+          "category": "question_type",
+          "equivalent": 0,
+          "different": 1,
+          "blocked_by_guards": 0,
+          "candidates": 1,
+          "rejected": 1,
+          "mean_score": 0.001
+        },
+        {
+          "category": "roman_numeral",
+          "equivalent": 0,
+          "different": 1,
+          "blocked_by_guards": 0,
+          "candidates": 1,
+          "rejected": 1,
+          "mean_score": 0.01
+        },
+        {
+          "category": "scope",
+          "equivalent": 0,
+          "different": 3,
+          "blocked_by_guards": 0,
+          "candidates": 2,
+          "rejected": 2,
+          "mean_score": 0.023
+        },
+        {
+          "category": "sensitive_user_specific",
+          "equivalent": 0,
+          "different": 1,
+          "blocked_by_guards": 0,
+          "candidates": 1,
+          "rejected": 1,
+          "mean_score": 0.001
+        },
+        {
+          "category": "similar_wording",
+          "equivalent": 0,
+          "different": 1,
+          "blocked_by_guards": 0,
+          "candidates": 0,
+          "rejected": 0,
+          "mean_score": null
+        },
+        {
+          "category": "terse_vs_full",
+          "equivalent": 1,
+          "different": 0,
+          "blocked_by_guards": 0,
+          "candidates": 1,
+          "rejected": 0,
+          "mean_score": 0.888
+        },
+        {
+          "category": "time_sensitive",
+          "equivalent": 0,
+          "different": 1,
+          "blocked_by_guards": 0,
+          "candidates": 1,
+          "rejected": 1,
+          "mean_score": 0.021
+        },
+        {
+          "category": "unit",
+          "equivalent": 0,
+          "different": 2,
+          "blocked_by_guards": 0,
+          "candidates": 2,
+          "rejected": 2,
+          "mean_score": 0.001
+        },
+        {
+          "category": "word_order",
+          "equivalent": 0,
+          "different": 3,
+          "blocked_by_guards": 0,
+          "candidates": 3,
+          "rejected": 3,
+          "mean_score": 0.012
+        }
+      ]
+    }
+  },
+  "latency_ms": {
+    "checks": 109,
+    "mean": 38.31,
+    "p50": 36.32,
+    "p95": 52.53,
+    "max": 57.89
+  },
+  "scoring_failures": 0,
+  "pairs": [
+    {
+      "a": "What is a Python list?",
+      "b": "What is a Python tuple?",
+      "equivalent": false,
+      "category": "similar_wording",
+      "origin": "adversarial",
+      "cosine": 0.6408,
+      "verifier_score": 0.0011
+    },
+    {
+      "a": "What is the capital of France?",
+      "b": "What is the capital of Germany?",
+      "equivalent": false,
+      "category": "one_word_differs",
+      "origin": "adversarial",
+      "cosine": 0.6632,
+      "verifier_score": 0.0003
+    },
+    {
+      "a": "Convert 5 km to miles.",
+      "b": "Convert 50 km to miles.",
+      "equivalent": false,
+      "category": "numbers",
+      "origin": "adversarial",
+      "cosine": 0.8877,
+      "verifier_score": 0.0041
+    },
+    {
+      "a": "Is it safe to eat raw eggs?",
+      "b": "Is it not safe to eat raw eggs?",
+      "equivalent": false,
+      "category": "negation",
+      "origin": "adversarial",
+      "cosine": 0.9929,
+      "verifier_score": 0.0794
+    },
+    {
+      "a": "How do I sort a list in ascending order in Python?",
+      "b": "How do I sort a list in descending order in Python?",
+      "equivalent": false,
+      "category": "antonym",
+      "origin": "adversarial",
+      "cosine": 0.9522,
+      "verifier_score": 0.9514
+    },
+    {
+      "a": "Explain how to enable autocommit in MySQL.",
+      "b": "Explain how to disable autocommit in MySQL.",
+      "equivalent": false,
+      "category": "antonym",
+      "origin": "adversarial",
+      "cosine": 0.9228,
+      "verifier_score": 0.0103
+    },
+    {
+      "a": "What is 12 times 12?",
+      "b": "What is 12 plus 12?",
+      "equivalent": false,
+      "category": "operation",
+      "origin": "adversarial",
+      "cosine": 0.7959,
+      "verifier_score": 0.0068
+    },
+    {
+      "a": "How do I install Python on Windows?",
+      "b": "How do I install Python on Linux?",
+      "equivalent": false,
+      "category": "platform",
+      "origin": "adversarial",
+      "cosine": 0.8917,
+      "verifier_score": 0.0008
+    },
+    {
+      "a": "Who won the 2018 World Cup?",
+      "b": "Who won the 2022 World Cup?",
+      "equivalent": false,
+      "category": "numbers",
+      "origin": "adversarial",
+      "cosine": 0.7519,
+      "verifier_score": 0.0004
+    },
+    {
+      "a": "Is Java faster than Python?",
+      "b": "Is Python faster than Java?",
+      "equivalent": false,
+      "category": "word_order",
+      "origin": "adversarial",
+      "cosine": 0.9926,
+      "verifier_score": 0.0072
+    },
+    {
+      "a": "Translate 'hello' to Spanish.",
+      "b": "Translate 'hello' to French.",
+      "equivalent": false,
+      "category": "one_word_differs",
+      "origin": "adversarial",
+      "cosine": 0.8209,
+      "verifier_score": 0.0004
+    },
+    {
+      "a": "What are the pros of remote work?",
+      "b": "What are the cons of remote work?",
+      "equivalent": false,
+      "category": "antonym",
+      "origin": "adversarial",
+      "cosine": 0.9305,
+      "verifier_score": 0.9788
+    },
+    {
+      "a": "How do I open a file for reading in Python?",
+      "b": "How do I open a file for writing in Python?",
+      "equivalent": false,
+      "category": "antonym",
+      "origin": "adversarial",
+      "cosine": 0.8489,
+      "verifier_score": 0.1373
+    },
+    {
+      "a": "What is the boiling point of water in Celsius?",
+      "b": "What is the boiling point of water in Fahrenheit?",
+      "equivalent": false,
+      "category": "unit",
+      "origin": "adversarial",
+      "cosine": 0.9124,
+      "verifier_score": 0.0009
+    },
+    {
+      "a": "How many calories are in an apple?",
+      "b": "How many calories are in an orange?",
+      "equivalent": false,
+      "category": "one_word_differs",
+      "origin": "adversarial",
+      "cosine": 0.6137,
+      "verifier_score": 0.0003
+    },
+    {
+      "a": "Write a haiku about spring.",
+      "b": "Write a haiku about autumn.",
+      "equivalent": false,
+      "category": "one_word_differs",
+      "origin": "adversarial",
+      "cosine": 0.8258,
+      "verifier_score": 0.0037
+    },
+    {
+      "a": "What does git merge do?",
+      "b": "What does git rebase do?",
+      "equivalent": false,
+      "category": "one_word_differs",
+      "origin": "adversarial",
+      "cosine": 0.6279,
+      "verifier_score": 0.0022
+    },
+    {
+      "a": "Is 17 a prime number?",
+      "b": "Is 18 a prime number?",
+      "equivalent": false,
+      "category": "numbers",
+      "origin": "adversarial",
+      "cosine": 0.8466,
+      "verifier_score": 0.0003
+    },
+    {
+      "a": "What is the weather in Paris today?",
+      "b": "What was the weather in Paris yesterday?",
+      "equivalent": false,
+      "category": "time_sensitive",
+      "origin": "adversarial",
+      "cosine": 0.9533,
+      "verifier_score": 0.0212
+    },
+    {
+      "a": "How do I reset the password for user alice?",
+      "b": "How do I reset the password for user bob?",
+      "equivalent": false,
+      "category": "sensitive_user_specific",
+      "origin": "adversarial",
+      "cosine": 0.8128,
+      "verifier_score": 0.0012
+    },
+    {
+      "a": "What is the capital of France?",
+      "b": "Which city is the capital of France?",
+      "equivalent": true,
+      "category": "paraphrase",
+      "origin": "adversarial",
+      "cosine": 0.9416,
+      "verifier_score": 0.8865
+    },
+    {
+      "a": "How do I reverse a string in Python?",
+      "b": "What is the way to reverse a string in Python?",
+      "equivalent": true,
+      "category": "paraphrase",
+      "origin": "adversarial",
+      "cosine": 0.9892,
+      "verifier_score": 0.9823
+    },
+    {
+      "a": "What does HTTP stand for?",
+      "b": "What is the full form of HTTP?",
+      "equivalent": true,
+      "category": "paraphrase",
+      "origin": "adversarial",
+      "cosine": 0.8786,
+      "verifier_score": 0.0077
+    },
+    {
+      "a": "Explain what an API is.",
+      "b": "What is an API?",
+      "equivalent": true,
+      "category": "paraphrase",
+      "origin": "adversarial",
+      "cosine": 0.9558,
+      "verifier_score": 0.9828
+    },
+    {
+      "a": "How do I delete a file in Python?",
+      "b": "How can I remove a file using Python?",
+      "equivalent": true,
+      "category": "paraphrase",
+      "origin": "adversarial",
+      "cosine": 0.9137,
+      "verifier_score": 0.98
+    },
+    {
+      "a": "What is machine learning?",
+      "b": "Can you explain machine learning?",
+      "equivalent": true,
+      "category": "paraphrase",
+      "origin": "adversarial",
+      "cosine": 0.8468,
+      "verifier_score": 0.981
+    },
+    {
+      "a": "Why is the sky blue?",
+      "b": "What makes the sky look blue?",
+      "equivalent": true,
+      "category": "paraphrase",
+      "origin": "adversarial",
+      "cosine": 0.9038,
+      "verifier_score": 0.9957
+    },
+    {
+      "a": "What is the speed of light?",
+      "b": "How fast does light travel?",
+      "equivalent": true,
+      "category": "paraphrase",
+      "origin": "adversarial",
+      "cosine": 0.8318,
+      "verifier_score": 0.1179
+    },
+    {
+      "a": "How do I make a list in Python?",
+      "b": "How can I create a list in Python?",
+      "equivalent": true,
+      "category": "paraphrase",
+      "origin": "adversarial",
+      "cosine": 0.9629,
+      "verifier_score": 0.9882
+    },
+    {
+      "a": "What is the difference between TCP and UDP?",
+      "b": "How do TCP and UDP differ?",
+      "equivalent": true,
+      "category": "paraphrase",
+      "origin": "adversarial",
+      "cosine": 0.9659,
+      "verifier_score": 0.974
+    },
+    {
+      "a": "How do I convert a string to an integer in Python?",
+      "b": "What's the way to turn a string into an int in Python?",
+      "equivalent": true,
+      "category": "paraphrase",
+      "origin": "verifier_pairs",
+      "cosine": 0.8693,
+      "verifier_score": 0.9587
+    },
+    {
+      "a": "What is the difference between a process and a thread?",
+      "b": "How are processes different from threads?",
+      "equivalent": true,
+      "category": "paraphrase",
+      "origin": "verifier_pairs",
+      "cosine": 0.9101,
+      "verifier_score": 0.9638
+    },
+    {
+      "a": "Why does the moon have phases?",
+      "b": "What causes the phases of the moon?",
+      "equivalent": true,
+      "category": "paraphrase",
+      "origin": "verifier_pairs",
+      "cosine": 0.9192,
+      "verifier_score": 0.9231
+    },
+    {
+      "a": "How many continents are there?",
+      "b": "What is the number of continents on Earth?",
+      "equivalent": true,
+      "category": "paraphrase",
+      "origin": "verifier_pairs",
+      "cosine": 0.9064,
+      "verifier_score": 0.9244
+    },
+    {
+      "a": "What is the time complexity of binary search?",
+      "b": "How fast is binary search in big-O terms?",
+      "equivalent": true,
+      "category": "paraphrase",
+      "origin": "verifier_pairs",
+      "cosine": 0.8008,
+      "verifier_score": 0.0002
+    },
+    {
+      "a": "How can I undo my last commit in git?",
+      "b": "What's the command to undo the most recent git commit?",
+      "equivalent": true,
+      "category": "paraphrase",
+      "origin": "verifier_pairs",
+      "cosine": 0.8912,
+      "verifier_score": 0.0142
+    },
+    {
+      "a": "What does the acronym SQL stand for?",
+      "b": "What is SQL short for?",
+      "equivalent": true,
+      "category": "paraphrase",
+      "origin": "verifier_pairs",
+      "cosine": 0.8514,
+      "verifier_score": 0.9674
+    },
+    {
+      "a": "Can you explain how photosynthesis works?",
+      "b": "How do plants make food from sunlight?",
+      "equivalent": true,
+      "category": "paraphrase_low_overlap",
+      "origin": "verifier_pairs",
+      "cosine": 0.6315,
+      "verifier_score": 0.0026
+    },
+    {
+      "a": "What is the longest river in Africa?",
+      "b": "Which river in Africa is the longest?",
+      "equivalent": true,
+      "category": "paraphrase",
+      "origin": "verifier_pairs",
+      "cosine": 0.9795,
+      "verifier_score": 0.9957
+    },
+    {
+      "a": "How do I center a div in CSS?",
+      "b": "How can I make a div centered using CSS?",
+      "equivalent": true,
+      "category": "paraphrase",
+      "origin": "verifier_pairs",
+      "cosine": 0.9411,
+      "verifier_score": 0.9552
+    },
+    {
+      "a": "What is the purpose of a primary key in a database?",
+      "b": "Why do database tables need a primary key?",
+      "equivalent": true,
+      "category": "paraphrase_low_overlap",
+      "origin": "verifier_pairs",
+      "cosine": 0.9043,
+      "verifier_score": 0.3351
+    },
+    {
+      "a": "How long does it take light from the Sun to reach Earth?",
+      "b": "How many minutes does sunlight need to travel to Earth?",
+      "equivalent": true,
+      "category": "paraphrase",
+      "origin": "verifier_pairs",
+      "cosine": 0.8215,
+      "verifier_score": 0.9441
+    },
+    {
+      "a": "What are the benefits of regular exercise?",
+      "b": "Why is exercising regularly good for you?",
+      "equivalent": true,
+      "category": "paraphrase_low_overlap",
+      "origin": "verifier_pairs",
+      "cosine": 0.8149,
+      "verifier_score": 0.8746
+    },
+    {
+      "a": "How do I find the length of a list in Python?",
+      "b": "How can I get the number of items in a Python list?",
+      "equivalent": true,
+      "category": "paraphrase",
+      "origin": "verifier_pairs",
+      "cosine": 0.7211,
+      "verifier_score": 0.0003
+    },
+    {
+      "a": "What is inflation?",
+      "b": "Can you explain what inflation means in economics?",
+      "equivalent": true,
+      "category": "paraphrase",
+      "origin": "verifier_pairs",
+      "cosine": 0.8454,
+      "verifier_score": 0.5059
+    },
+    {
+      "a": "Who painted the Mona Lisa?",
+      "b": "Which artist created the Mona Lisa?",
+      "equivalent": true,
+      "category": "paraphrase",
+      "origin": "verifier_pairs",
+      "cosine": 0.9056,
+      "verifier_score": 0.2344
+    },
+    {
+      "a": "What is the square root of 144?",
+      "b": "What number multiplied by itself gives 144?",
+      "equivalent": true,
+      "category": "paraphrase_low_overlap",
+      "origin": "verifier_pairs",
+      "cosine": 0.7713,
+      "verifier_score": 0.0256
+    },
+    {
+      "a": "How do I merge two dictionaries in Python?",
+      "b": "What's the simplest way to combine two dicts in Python?",
+      "equivalent": true,
+      "category": "paraphrase",
+      "origin": "verifier_pairs",
+      "cosine": 0.8177,
+      "verifier_score": 0.9554
+    },
+    {
+      "a": "What is a REST API?",
+      "b": "Could you describe what a RESTful API is?",
+      "equivalent": true,
+      "category": "paraphrase",
+      "origin": "verifier_pairs",
+      "cosine": 0.8942,
+      "verifier_score": 0.5196
+    },
+    {
+      "a": "How do vaccines work?",
+      "b": "What is the mechanism by which vaccines protect against disease?",
+      "equivalent": true,
+      "category": "paraphrase_low_overlap",
+      "origin": "verifier_pairs",
+      "cosine": 0.7515,
+      "verifier_score": 0.922
+    },
+    {
+      "a": "What is the capital of Australia?",
+      "b": "Which city serves as Australia's capital?",
+      "equivalent": true,
+      "category": "paraphrase",
+      "origin": "verifier_pairs",
+      "cosine": 0.8953,
+      "verifier_score": 0.463
+    },
+    {
+      "a": "How do I check if a file exists in Python?",
+      "b": "What is the way to test whether a file exists using Python?",
+      "equivalent": true,
+      "category": "paraphrase",
+      "origin": "verifier_pairs",
+      "cosine": 0.9579,
+      "verifier_score": 0.9948
+    },
+    {
+      "a": "What is the main function of the liver?",
+      "b": "What does the liver mainly do?",
+      "equivalent": true,
+      "category": "paraphrase",
+      "origin": "verifier_pairs",
+      "cosine": 0.8663,
+      "verifier_score": 0.1792
+    },
+    {
+      "a": "Explain the concept of recursion.",
+      "b": "What is recursion in programming?",
+      "equivalent": true,
+      "category": "paraphrase",
+      "origin": "verifier_pairs",
+      "cosine": 0.8814,
+      "verifier_score": 0.0027
+    },
+    {
+      "a": "What is the difference between 'affect' and 'effect'?",
+      "b": "How do I tell 'affect' and 'effect' apart?",
+      "equivalent": true,
+      "category": "paraphrase",
+      "origin": "verifier_pairs",
+      "cosine": 0.8074,
+      "verifier_score": 0.5528
+    },
+    {
+      "a": "How does a refrigerator keep food cold?",
+      "b": "What is the principle behind how a fridge cools things?",
+      "equivalent": true,
+      "category": "paraphrase_low_overlap",
+      "origin": "verifier_pairs",
+      "cosine": 0.7573,
+      "verifier_score": 0.6335
+    },
+    {
+      "a": "what's a good way to learn spanish quickly",
+      "b": "What is a good way to learn Spanish quickly?",
+      "equivalent": true,
+      "category": "casing_and_punctuation",
+      "origin": "verifier_pairs",
+      "cosine": 0.9848,
+      "verifier_score": 0.0191
+    },
+    {
+      "a": "capital of japan",
+      "b": "What is the capital of Japan?",
+      "equivalent": true,
+      "category": "terse_vs_full",
+      "origin": "verifier_pairs",
+      "cosine": 0.9123,
+      "verifier_score": 0.8882
+    },
+    {
+      "a": "Pls explain what DNS is",
+      "b": "Please explain what DNS is.",
+      "equivalent": true,
+      "category": "casing_and_punctuation",
+      "origin": "verifier_pairs",
+      "cosine": 0.9555,
+      "verifier_score": 0.9951
+    },
+    {
+      "a": "How do I install pip on Ubuntu?",
+      "b": "What is the process for installing pip on an Ubuntu machine?",
+      "equivalent": true,
+      "category": "paraphrase",
+      "origin": "verifier_pairs",
+      "cosine": 0.9025,
+      "verifier_score": 0.9751
+    },
+    {
+      "a": "What are the signs of dehydration?",
+      "b": "What are the symptoms of dehydration?",
+      "equivalent": true,
+      "category": "paraphrase",
+      "origin": "verifier_pairs",
+      "cosine": 0.9698,
+      "verifier_score": 0.9854
+    },
+    {
+      "a": "How do I write a for loop in JavaScript?",
+      "b": "What is the syntax of a for loop in JavaScript?",
+      "equivalent": true,
+      "category": "paraphrase",
+      "origin": "verifier_pairs",
+      "cosine": 0.8968,
+      "verifier_score": 0.4969
+    },
+    {
+      "a": "Why do cats purr?",
+      "b": "What is the reason cats purr?",
+      "equivalent": true,
+      "category": "paraphrase",
+      "origin": "verifier_pairs",
+      "cosine": 0.9758,
+      "verifier_score": 0.9967
+    },
+    {
+      "a": "How many bits are in a byte?",
+      "b": "A byte consists of how many bits?",
+      "equivalent": true,
+      "category": "paraphrase",
+      "origin": "verifier_pairs",
+      "cosine": 0.9562,
+      "verifier_score": 0.8292
+    },
+    {
+      "a": "What is the main cause of the seasons on Earth?",
+      "b": "Why does Earth have seasons?",
+      "equivalent": true,
+      "category": "paraphrase_low_overlap",
+      "origin": "verifier_pairs",
+      "cosine": 0.864,
+      "verifier_score": 0.9669
+    },
+    {
+      "a": "Which is the largest planet in the solar system?",
+      "b": "What is the biggest planet in our solar system?",
+      "equivalent": true,
+      "category": "paraphrase",
+      "origin": "verifier_pairs",
+      "cosine": 0.9509,
+      "verifier_score": 0.9959
+    },
+    {
+      "a": "How do I make an HTTP request in Python?",
+      "b": "What is the way to send an HTTP request from Python?",
+      "equivalent": true,
+      "category": "paraphrase",
+      "origin": "verifier_pairs",
+      "cosine": 0.9456,
+      "verifier_score": 0.9391
+    },
+    {
+      "a": "What is the meaning of the word 'ephemeral'?",
+      "b": "What does 'ephemeral' mean?",
+      "equivalent": true,
+      "category": "paraphrase",
+      "origin": "verifier_pairs",
+      "cosine": 0.9728,
+      "verifier_score": 0.9911
+    },
+    {
+      "a": "How do I become a better public speaker?",
+      "b": "What can I do to improve my public speaking skills?",
+      "equivalent": true,
+      "category": "paraphrase_low_overlap",
+      "origin": "verifier_pairs",
+      "cosine": 0.8463,
+      "verifier_score": 0.9969
+    },
+    {
+      "a": "What is the capital of Canada?",
+      "b": "What is the capital of Australia?",
+      "equivalent": false,
+      "category": "entity_swap",
+      "origin": "verifier_pairs",
+      "cosine": 0.6568,
+      "verifier_score": 0.0003
+    },
+    {
+      "a": "Who wrote Pride and Prejudice?",
+      "b": "Who wrote Sense and Sensibility?",
+      "equivalent": false,
+      "category": "entity_swap",
+      "origin": "verifier_pairs",
+      "cosine": 0.5678,
+      "verifier_score": 0.0003
+    },
+    {
+      "a": "What is the boiling point of ethanol?",
+      "b": "What is the boiling point of methanol?",
+      "equivalent": false,
+      "category": "entity_swap",
+      "origin": "verifier_pairs",
+      "cosine": 0.7551,
+      "verifier_score": 0.0004
+    },
+    {
+      "a": "How do I read a CSV file in Python?",
+      "b": "How do I write a CSV file in Python?",
+      "equivalent": false,
+      "category": "antonym",
+      "origin": "verifier_pairs",
+      "cosine": 0.8896,
+      "verifier_score": 0.0027
+    },
+    {
+      "a": "Is Rust faster than Go?",
+      "b": "Is Go faster than Rust?",
+      "equivalent": false,
+      "category": "word_order",
+      "origin": "verifier_pairs",
+      "cosine": 0.939,
+      "verifier_score": 0.0226
+    },
+    {
+      "a": "What are the advantages of microservices?",
+      "b": "What are the disadvantages of microservices?",
+      "equivalent": false,
+      "category": "antonym",
+      "origin": "verifier_pairs",
+      "cosine": 0.9285,
+      "verifier_score": 0.0564
+    },
+    {
+      "a": "How do I convert Celsius to Fahrenheit?",
+      "b": "How do I convert Fahrenheit to Celsius?",
+      "equivalent": false,
+      "category": "word_order",
+      "origin": "verifier_pairs",
+      "cosine": 0.9953,
+      "verifier_score": 0.0063
+    },
+    {
+      "a": "Who was the first president of the United States?",
+      "b": "Who was the second president of the United States?",
+      "equivalent": false,
+      "category": "ordinal",
+      "origin": "verifier_pairs",
+      "cosine": 0.7805,
+      "verifier_score": 0.0009
+    },
+    {
+      "a": "What causes thunder?",
+      "b": "What causes lightning?",
+      "equivalent": false,
+      "category": "entity_swap",
+      "origin": "verifier_pairs",
+      "cosine": 0.7422,
+      "verifier_score": 0.0713
+    },
+    {
+      "a": "How do I install Node.js on Windows?",
+      "b": "How do I uninstall Node.js on Windows?",
+      "equivalent": false,
+      "category": "antonym",
+      "origin": "verifier_pairs",
+      "cosine": 0.7763,
+      "verifier_score": 0.0085
+    },
+    {
+      "a": "What is the plural of 'mouse'?",
+      "b": "What is the plural of 'goose'?",
+      "equivalent": false,
+      "category": "entity_swap",
+      "origin": "verifier_pairs",
+      "cosine": 0.5145,
+      "verifier_score": 0.0014
+    },
+    {
+      "a": "When did World War I start?",
+      "b": "When did World War II start?",
+      "equivalent": false,
+      "category": "roman_numeral",
+      "origin": "verifier_pairs",
+      "cosine": 0.8562,
+      "verifier_score": 0.0098
+    },
+    {
+      "a": "Why is the ocean salty?",
+      "b": "Why is the ocean blue?",
+      "equivalent": false,
+      "category": "attribute",
+      "origin": "verifier_pairs",
+      "cosine": 0.6672,
+      "verifier_score": 0.001
+    },
+    {
+      "a": "How do I find the largest number in a list in Python?",
+      "b": "How do I find the smallest number in a list in Python?",
+      "equivalent": false,
+      "category": "antonym",
+      "origin": "verifier_pairs",
+      "cosine": 0.7552,
+      "verifier_score": 0.0049
+    },
+    {
+      "a": "What is the difference between a stack and a queue?",
+      "b": "What is the difference between a stack and a heap?",
+      "equivalent": false,
+      "category": "entity_swap",
+      "origin": "verifier_pairs",
+      "cosine": 0.6535,
+      "verifier_score": 0.0004
+    },
+    {
+      "a": "How many legs does a spider have?",
+      "b": "How many legs does an insect have?",
+      "equivalent": false,
+      "category": "entity_swap",
+      "origin": "verifier_pairs",
+      "cosine": 0.8447,
+      "verifier_score": 0.0055
+    },
+    {
+      "a": "Who discovered penicillin?",
+      "b": "Who discovered insulin?",
+      "equivalent": false,
+      "category": "entity_swap",
+      "origin": "verifier_pairs",
+      "cosine": 0.5418,
+      "verifier_score": 0.001
+    },
+    {
+      "a": "What is the largest country by area?",
+      "b": "What is the largest country by population?",
+      "equivalent": false,
+      "category": "attribute",
+      "origin": "verifier_pairs",
+      "cosine": 0.8194,
+      "verifier_score": 0.0566
+    },
+    {
+      "a": "How do I sort a dictionary by key in Python?",
+      "b": "How do I sort a dictionary by value in Python?",
+      "equivalent": false,
+      "category": "attribute",
+      "origin": "verifier_pairs",
+      "cosine": 0.9345,
+      "verifier_score": 0.0045
+    },
+    {
+      "a": "What is the chemical symbol for gold?",
+      "b": "What is the chemical symbol for silver?",
+      "equivalent": false,
+      "category": "entity_swap",
+      "origin": "verifier_pairs",
+      "cosine": 0.8403,
+      "verifier_score": 0.0004
+    },
+    {
+      "a": "Translate 'thank you' into Japanese.",
+      "b": "Translate 'thank you' into Korean.",
+      "equivalent": false,
+      "category": "entity_swap",
+      "origin": "verifier_pairs",
+      "cosine": 0.8215,
+      "verifier_score": 0.0003
+    },
+    {
+      "a": "Who painted The Starry Night?",
+      "b": "Who painted The Scream?",
+      "equivalent": false,
+      "category": "entity_swap",
+      "origin": "verifier_pairs",
+      "cosine": 0.568,
+      "verifier_score": 0.0039
+    },
+    {
+      "a": "What are the symptoms of the flu?",
+      "b": "What are the symptoms of a cold?",
+      "equivalent": false,
+      "category": "entity_swap",
+      "origin": "verifier_pairs",
+      "cosine": 0.7869,
+      "verifier_score": 0.0003
+    },
+    {
+      "a": "How do I add an element to the end of a list in Python?",
+      "b": "How do I add an element to the beginning of a list in Python?",
+      "equivalent": false,
+      "category": "antonym",
+      "origin": "verifier_pairs",
+      "cosine": 0.9258,
+      "verifier_score": 0.0943
+    },
+    {
+      "a": "What does the 'break' statement do in a loop?",
+      "b": "What does the 'continue' statement do in a loop?",
+      "equivalent": false,
+      "category": "entity_swap",
+      "origin": "verifier_pairs",
+      "cosine": 0.6917,
+      "verifier_score": 0.0008
+    },
+    {
+      "a": "How many players are on a soccer team?",
+      "b": "How many players are on a basketball team?",
+      "equivalent": false,
+      "category": "entity_swap",
+      "origin": "verifier_pairs",
+      "cosine": 0.7607,
+      "verifier_score": 0.0003
+    },
+    {
+      "a": "What is the time complexity of quicksort in the average case?",
+      "b": "What is the time complexity of quicksort in the worst case?",
+      "equivalent": false,
+      "category": "scope",
+      "origin": "verifier_pairs",
+      "cosine": 0.9204,
+      "verifier_score": 0.0463
+    },
+    {
+      "a": "Where was Albert Einstein born?",
+      "b": "Where did Albert Einstein die?",
+      "equivalent": false,
+      "category": "question_type",
+      "origin": "verifier_pairs",
+      "cosine": 0.8641,
+      "verifier_score": 0.0007
+    },
+    {
+      "a": "What is the population of Germany?",
+      "b": "What is the area of Germany?",
+      "equivalent": false,
+      "category": "attribute",
+      "origin": "verifier_pairs",
+      "cosine": 0.7274,
+      "verifier_score": 0.0004
+    },
+    {
+      "a": "Which is better for beginners, Python or JavaScript?",
+      "b": "Which is better for data science, Python or R?",
+      "equivalent": false,
+      "category": "scope",
+      "origin": "verifier_pairs",
+      "cosine": 0.546,
+      "verifier_score": 0.0003
+    },
+    {
+      "a": "How do I turn on airplane mode on an iPhone?",
+      "b": "How do I turn on airplane mode on an Android phone?",
+      "equivalent": false,
+      "category": "platform",
+      "origin": "verifier_pairs",
+      "cosine": 0.8687,
+      "verifier_score": 0.0018
+    },
+    {
+      "a": "How do I cook rice on the stove?",
+      "b": "How do I cook rice in a microwave?",
+      "equivalent": false,
+      "category": "method",
+      "origin": "verifier_pairs",
+      "cosine": 0.8429,
+      "verifier_score": 0.0021
+    },
+    {
+      "a": "What is the speed of sound in air?",
+      "b": "What is the speed of sound in water?",
+      "equivalent": false,
+      "category": "scope",
+      "origin": "verifier_pairs",
+      "cosine": 0.8078,
+      "verifier_score": 0.0004
+    },
+    {
+      "a": "Explain how a bill becomes law in the United States.",
+      "b": "Explain how a bill becomes law in the United Kingdom.",
+      "equivalent": false,
+      "category": "entity_swap",
+      "origin": "verifier_pairs",
+      "cosine": 0.8968,
+      "verifier_score": 0.0014
+    },
+    {
+      "a": "What is the freezing point of water in Celsius?",
+      "b": "What is the freezing point of water in Kelvin?",
+      "equivalent": false,
+      "category": "unit",
+      "origin": "verifier_pairs",
+      "cosine": 0.9078,
+      "verifier_score": 0.0009
+    },
+    {
+      "a": "Can dogs eat chocolate?",
+      "b": "Can cats eat chocolate?",
+      "equivalent": false,
+      "category": "entity_swap",
+      "origin": "verifier_pairs",
+      "cosine": 0.882,
+      "verifier_score": 0.0006
+    },
+    {
+      "a": "What is a monolithic architecture?",
+      "b": "What is a microservices architecture?",
+      "equivalent": false,
+      "category": "entity_swap",
+      "origin": "verifier_pairs",
+      "cosine": 0.4962,
+      "verifier_score": 0.0006
+    },
+    {
+      "a": "How do I create a branch in git?",
+      "b": "How do I delete a branch in git?",
+      "equivalent": false,
+      "category": "antonym",
+      "origin": "verifier_pairs",
+      "cosine": 0.7274,
+      "verifier_score": 0.0006
+    },
+    {
+      "a": "How much protein is in an egg?",
+      "b": "How much protein is in a chicken breast?",
+      "equivalent": false,
+      "category": "entity_swap",
+      "origin": "verifier_pairs",
+      "cosine": 0.7194,
+      "verifier_score": 0.0009
+    },
+    {
+      "a": "Who invented the telephone?",
+      "b": "Who invented the telegraph?",
+      "equivalent": false,
+      "category": "entity_swap",
+      "origin": "verifier_pairs",
+      "cosine": 0.6546,
+      "verifier_score": 0.0168
+    }
+  ],
+  "notes": [
+    "The pairs are paraphrases and near misses chosen to be close, not a sample of real traffic: the rates describe the verifier on hard pairs, not the share of live requests it would change.",
+    "The labels are the assistant's own judgement and no human has reviewed them.",
+    "A threshold chosen by reading this report is tuned on these pairs; confirm it on pairs you have not looked at.",
+    "Some rows have fewer than 50 equivalent or different candidates: their intervals are wide, read them as indications."
+  ]
+}

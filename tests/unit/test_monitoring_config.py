@@ -158,3 +158,23 @@ def test_compose_passes_the_quality_settings_through_but_never_switches_them_on(
             "QUALITY_MAX_JUDGE_TOKENS_PER_DAY", "QUALITY_TEAMS"} <= names
     assert all(env[k].endswith(":-}") for k in names), "an unset quality variable must stay empty so config/quality.yaml (off) decides"
     assert not [l for l in Path(".env.example").read_text().splitlines() if l.startswith("QUALITY_")]   # only commented examples
+
+
+# ---- the cache-hit verifier row ---------------------------------------------------------------------------------------
+def test_the_verifier_row_is_there_and_reads_the_verifier_metrics():
+    d = dashboard()
+    row = next(p for p in d["panels"] if p["type"] == "row" and "verifier" in p["title"].lower())
+    below = [p for p in d["panels"] if p["type"] != "row" and p["gridPos"]["y"] > row["gridPos"]["y"]]
+    titles = " | ".join(p["title"].lower() for p in below)
+    for needle in ("candidates checked", "turned away", "failed or timed out", "without question text", "verifier results", "time per check"):
+        assert needle in titles, f"no verifier panel mentioning '{needle}'"
+    text = " ".join(t["expr"] for p in below for t in p["targets"])
+    for metric in ("gateway_cache_verifier_checks_total", "gateway_cache_verifier_seconds_bucket"):
+        assert metric in text
+
+
+def test_the_verifier_metrics_have_only_bounded_labels_and_never_carry_text():
+    labels = {name: names for name, names in metric_labels().items() if "cache_verifier" in name}
+    assert set(labels) >= {"gateway_cache_verifier_checks_total", "gateway_cache_verifier_seconds_bucket", "gateway_cache_verifier_score_bucket"}
+    for name, names in labels.items():
+        assert names <= {"result", "le"}, (name, names)

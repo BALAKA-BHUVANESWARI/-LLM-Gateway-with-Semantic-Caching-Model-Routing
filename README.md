@@ -55,12 +55,13 @@ The app container runs as an unprivileged user (uid 10001) with all Linux capabi
 
 ### Monitoring
 
-The dashboard (53 panels) covers: total requests and status codes, end-to-end latency (avg / P50 / P95), exact vs semantic hit rate, cache outcomes and misses,
+The dashboard (59 panels) covers: total requests and status codes, end-to-end latency (avg / P50 / P95), exact vs semantic hit rate, cache outcomes and misses,
 semantic similarity and rejections, estimated cost by model, tokens, cache and routing savings, model distribution, routing decisions, LLM latency by model,
 provider failures, retries, fallbacks, circuit breaker state, rate-limit violations, team budget usage, fail-open backend errors, and the last offline
 evaluation run's false-hit rate and cost savings (static gauges loaded from `eval/reports/threshold_0.96/summary.json`: *not live traffic*), and a *Security and access* row
 (authentication outcomes, access denials by reason, address lockouts, audit events recorded and audit events that could not be stored), and an *Answer quality and cache precision* row (Phase 11: judged adequacy per model,
-cache precision per similarity band, judge spend; empty until quality sampling is switched on).
+cache precision per similarity band, judge spend; empty until quality sampling is switched on), and a *Cache-hit verifier* row
+(results, candidates turned away, time per check; empty until the verifier is switched on).
 Metric labels are bounded (model/provider/route templates; `team` appears only on the budget gauge, and only for teams in `config/limits.yaml`, else `other`).
 
 Caveats: costs are estimates (simulated for mock models) and the routing saving is a counterfactual against `DEFAULT_MODEL`; percentiles come from histogram buckets;
@@ -111,7 +112,7 @@ time-sensitive wording (today, latest, weather...), response finished normally (
 exact cache only. Send `temperature: 0` to make requests cacheable.
 
 **A semantic hit needs ALL of:** same team, model, system prompt and generation parameters (hashed into one TAG
-pre-filter) + single-turn question + cosine similarity >= `SEMANTIC_THRESHOLD` + matching numbers, negation and code
+pre-filter) + single-turn question + cosine similarity >= `SEMANTIC_THRESHOLD` + matching numbers, negation (also a hyphenated `non-`) and code
 blocks. Cache keys also include `CACHE_VERSION`. Redis errors fail open (request served uncached, `gateway_cache_errors_total`).
 
 Controls: `X-Cache-Bypass: true` skips lookup *and* store; `DELETE /v1/cache` (with `X-Team-Id`) or `?all=true`
@@ -121,6 +122,43 @@ invalidates; `GET /health/cache`. Settings: `CACHE_ENABLED`, `SEMANTIC_CACHE_ENA
 guarantee: with MiniLM a plain paraphrase ("What is a Python list?" vs "Explain Python lists") scores ~0.89 and is NOT served from
 cache, and some wrong matches (antonyms, word order) still score above 0.96 or can occur at any threshold. The committed
 `eval/reports/report.md` was measured at 0.92; `eval/reports/threshold_0.96/report.md` at the current default.
+
+### Verifying semantic hits (optional)
+
+The embedding model finds the nearest cached question, but it cannot read the two questions together. With `CACHE_VERIFIER_ENABLED=true` a **cross-encoder** (`cross-encoder/quora-distilroberta-base`, trained on duplicate-question pairs) does: it returns the probability that the new and the cached question ask the same thing, and a semantic hit is served only when that probability reaches `CACHE_VERIFIER_THRESHOLD`. **Off by default.**
+
+*Why it exists.* The lexical guards catch numbers, negation and code, not meaning. On the committed pair files, measured with the real MiniLM embedder, "Is Java faster than Python?" vs "Is Python faster than Java?" scores 0.993 and "How do I convert Celsius to Fahrenheit?" vs "...Fahrenheit to Celsius?" 0.995: both pass the 0.96 threshold and both guards. Of the 109 handwritten pairs, 10 are candidates at cosine >= 0.96 with the guards on (8 equivalent and those 2 different ones). A lower threshold would win many more hits and, without a verifier, serve wrong ones: at >= 0.86 there are 53 candidates, 34 equivalent and 19 different. Shifting that trade is what the verifier is for. **How well it does so is in "Measured" below.**
+
+*The rule: serve only on a clear yes.* A model that is not loaded, a check slower than `CACHE_VERIFIER_TIMEOUT_MS` (time waiting for a free worker counts), an exception, a score that is not a number between 0 and 1, and a cached entry stored without its question text are all a **miss**: never an error for the client, and the new answer is cached under its own key as usual. The verifier is asked only after similarity and the lexical guards already agreed, and only about the single nearest entry: if it says no, the next-nearest one is not tried. It can only remove hits, never add one.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `CACHE_VERIFIER_ENABLED` | `false` | switch it on (needs `SEMANTIC_CACHE_ENABLED`, which is the default) |
+| `CACHE_VERIFIER_MODEL`, `CACHE_VERIFIER_REVISION` | `cross-encoder/quora-distilroberta-base`, a pinned commit | an empty revision means the newest one of the named model; any model must give exactly one score per pair |
+| `CACHE_VERIFIER_THRESHOLD` | `0.5` | the model's own decision boundary; **not tuned** on this project's data |
+| `CACHE_VERIFIER_TIMEOUT_MS` | `400` | per candidate, queue time included |
+| `CACHE_VERIFIER_CONCURRENCY` | `2` | predictions running at once, in the verifier's own thread pool (the event loop stays free) |
+
+What you can see: the `X-Cache-Verifier-Score` response header on `HIT-SEMANTIC`; a `verifier` block (`enabled`, `loaded`, `model`, `threshold`) in `GET /health/cache`; the metrics `gateway_cache_verifier_checks_total{result}` (`accepted`, `rejected`, `error`, `timeout`, `unverifiable`), `gateway_cache_verifier_seconds` and `gateway_cache_verifier_score`; and a dashboard row. The logs say that a candidate was declined and why, never what was asked.
+
+**Storage and privacy.** While the verifier is on, a new semantic cache entry also stores the question text (cut to its first 1,000 characters, the part the model reads; the entry already holds the full answer, has the same TTL and is removed by `DELETE /v1/cache`). Entries written while it was off carry no text: they are never served while it is on (`unverifiable`) until they expire or you clear the cache.
+
+**The model.** The first start downloads it (about 330 MB, Apache-2.0) from huggingface.co. If that fails the gateway still starts and semantic hits are simply declined (`loaded: false` in `/health/cache`). The Docker image does not contain the model, so every new container downloads it again.
+
+*Measuring it.* `python -m eval.verifier_eval` scores labelled question pairs (`eval/datasets/adversarial.jsonl` and `verifier_pairs.jsonl`: 109 handwritten pairs, 49 equivalent, labelled by the assistant and not reviewed by a human) and reports, per cosine threshold, the equivalent hits the verifier would lose and the wrong hits it would stop, with Wilson intervals, the same two numbers across verifier thresholds, which kinds of pair it gets wrong and the time per check. It runs offline and never downloads (`--allow-download` is the explicit opt-in); `--qqp N` adds QQP pairs in a section of their own, marked optimistic because the default model was trained on QQP.
+
+**Measured** (`python -m eval.verifier_eval`, model `cross-encoder/quora-distilroberta-base`, verifier threshold 0.5, the 109 handwritten pairs, guards on; full report in `eval/reports/verifier/report.md`):
+
+| cosine at least | candidates | without verifier: correct / false | with verifier: correct / false | equivalent hits lost | wrong hits stopped |
+|---|---|---|---|---|---|
+| 0.80 | 74 | 44 / 30 | 33 / 2 | 11/44 = 25% (95% CI 15% to 39%) | 28/30 = 93% (95% CI 79% to 98%) |
+| 0.86 | 53 | 34 / 19 | 25 / 2 | 9/34 = 26% (95% CI 15% to 43%) | 17/19 = 89% (95% CI 69% to 97%) |
+| 0.92 | 27 | 16 / 11 | 15 / 2 | 1/16 = 6% (95% CI 1% to 28%) | 9/11 = 82% (95% CI 52% to 95%) |
+| 0.96 | 10 | 8 / 2 | 7 / 0 | 1/8 = 12% (95% CI 2% to 47%) | 2/2 = 100% (95% CI 34% to 100%) |
+
+A check took 38 ms on average (95th percentile 53 ms) over 109 sequential calls on one machine, so the default 400 ms timeout is far above it. Raising the verifier threshold from 0.5 to 0.9 loses more equivalent hits (25% to 41%) and stops no more wrong ones (93% both), and 0.1 to 0.4 lose fewer (11% to 20%) while stopping 90% to 93%, so 0.5 is not obviously the best: **the threshold is tuned on pairs you can see here, confirm it on pairs you have not looked at.** The pairs are hard near misses written by the assistant and labelled by it (no human review), not live traffic, so these rates are not the share of real requests that would change. The model was trained on QQP, which is why QQP is not used to judge it. The tests around the model use a fake scorer and a stand-in model.
+
+**Limits:** top-1 only; English pairs only; no circuit breaker (a model that hangs costs each semantic candidate up to `CACHE_VERIFIER_TIMEOUT_MS` until it recovers); one more model in the process (memory and CPU) and one prediction per semantic candidate; the handwritten pairs are near misses chosen to be hard, not a sample of real traffic.
 
 ## Model routing (Phase 3)
 
@@ -133,12 +171,36 @@ This is the `tiered` engine. Phase 9 added a `scored` engine that also weighs me
 (see "Advanced routing (Phase 9)"); the shipped `config/routing.yaml` uses it, a config without an `engine:` key keeps the behavior described here.
 
 Within a tier the router picks among models whose provider is configured and which the team may use, ordered by
-`objective`: `cost` (blended list price) or `latency` (running average of *measured* provider latency; cost until measured).
+`objective`: `cost` (the **expected cost per answer**: the model's real input and output prices times the answer length to expect, which is the prior in
+`config/model_profiles.yaml` blended with what has been measured; the list price only breaks ties) or `latency` (running average of *measured* provider latency; cost until measured).
 Mock models take part in auto-routing only when no real provider is configured. If a team's allow-list lacks the wanted
 tier, the router degrades to the other tier and records that in the reason. Policies live in `config/routing.yaml`
 (`default:` plus per-team `teams:`: `allowed_models`, `objective`, `forced_tier`). Every decision is logged
 (`routing_decision`, with reasons, never the prompt) and counted in `gateway_routing_decisions_total`.
 The cache is checked *before* routing and keyed by what the client asked for (`auto` / a model), so hits skip classification.
+
+**Price guard (`require_saving`, on by default).** A tier is a label, not a price. In the saved 40-question trial (`openai/gpt-oss-120b` for everything, against the
+`router_only` run) the tiered router sent 20 easy questions to `gemini-3.5-flash-lite` (tier `cheap`, $2.50 per 1M output tokens) instead of `openai/gpt-oss-120b` (tier `strong`, $0.71).
+The "cheap" model wrote about half as many tokens per answer (667 against 1,505 on average, over the 20 easy questions) but charges 3.5 times as much for each of them, so the 21 questions routed elsewhere cost
+72% more (0.038 against 0.022 USD). Now an easy question goes to a cheap-tier model only if that model is expected to cost **less per answer** than the cheapest strong-tier model
+(same prices and answer-length expectations as above, input tokens included, `max_tokens` capping the expected answer); otherwise the strong model answers and the decision's
+reason says why (`price guard: ...`). It does not apply to hard questions, to a team that forces a tier or uses `objective: latency`, or to a client that names its model. Switch it off with
+`require_saving: false` in `config/routing.yaml` or `ROUTING_REQUIRE_SAVING=false`. Redirects are counted in `gateway_routing_price_guard_total{from_model,to_model}` and shown by
+`POST /v1/routing/explain` (`decision.price_guard`, and `price_inversions`, the cheap-tier models that are not cheaper than a strong-tier one in your pool); at startup the gateway also logs a
+`routing_price_inversion` warning for each of them: if the label is simply wrong, fix the `tier` in `config/pricing.yaml`. The `scored` engine does not use the setting, its utility already includes the expected cost.
+
+*Measured by replaying that saved trial through the router as it is now (offline: no model was called; where the router picks a model that answered the question in the trial, that answer's recorded cost is used):*
+
+| | models chosen for the 40 questions | cost of the 40 answers | against always-`gpt-oss-120b` (0.029812 USD) |
+|---|---|---|---|
+| the recorded `router_only` run | 20 `gemini-3.5-flash-lite`, 19 `gpt-oss-120b`, 1 `gemini-3.6-flash` | 0.046205 USD | +55.0% (+71.7% on the 21 that went elsewhere) |
+| tiered router today, `require_saving: false` | 20 `gemini-3.5-flash-lite`, 20 `gpt-oss-120b` | 0.041329 USD | +38.6% |
+| tiered router today, `require_saving: true` | 40 `gpt-oss-120b` | 0.029812 USD | +0.0% |
+
+The replay chooses `gpt-oss-120b` for the one question that was answered by `gemini-3.6-flash` in the recorded run, so that answer was presumably a fallback after a failure and not a routing choice.
+**This removes the extra cost; it does not create a saving.** The trial's pool had no cheap-tier model that is cheaper per answer than `gpt-oss-120b`, so everything now goes to it, which is also the baseline, and the trial's
+quality comparison (19 graded pairs) has nothing left to compare. Money is saved only when the pool holds a model that is really cheaper, for example `openai/gpt-oss-20b` ($0.075 / $0.30 per 1M tokens); that model was not part of the saved trial, so what it would save and what it would cost in quality is **not measured**.
+Limits: the comparison uses the expected cost of a typical answer (priors until measured), not the cost of that particular answer; a tie goes to the strong model; the reference is the single cheapest strong-tier model.
 
 **Provider-side restrictions:** if your provider account only allows certain models (e.g. a Groq organisation allow-list), copy `config/routing.yaml` to
 `config/routing.local.yaml` (git-ignored), list the permitted models under `default.allowed_models`, and set `ROUTING_CONFIG=config/routing.local.yaml` in `.env`
@@ -169,6 +231,7 @@ this data. The default stays `rules` until labels are reviewed and Phase 4 measu
 pip install -r requirements-eval.txt
 docker compose up -d redis
 python -m eval.build_dataset                 # downloads QQP / GSM8K / MBPP (not committed), builds eval/datasets/workload.jsonl
+python -m eval.build_dataset --pinned        # the same workload from the dataset revisions recorded in eval/datasets/manifest.json (what CI uses)
 python -m eval.benchmark                     # mock provider: simulated cost/latency, no API spend  -> eval/reports/report.md
 python -m eval.benchmark --threshold 0.96 --skip-sweep --out-dir eval/reports/threshold_0.96
 # real run (needs GROQ_API_KEY in .env): quality, real latency/cost
@@ -578,16 +641,28 @@ python -m pytest
 ```
 No real API calls are made (httpx `MockTransport` + the mock provider).
 
-The suite has 734 tests. Phase 10 added 167: unit tests for keys, secrets and redaction, the audit chain, the security config, client-address handling and the deployment files (`tests/unit/test_security_*.py`);
+The suite has 853 tests. Phase 10 added 167: unit tests for keys, secrets and redaction, the audit chain, the security config, client-address handling and the deployment files (`tests/unit/test_security_*.py`);
 API tests for every endpoint and role with an in-memory key store (`test_auth_api.py`, `test_security_audit_api.py`, no Redis needed); `test_auth_redis.py` against real Redis (keys surviving a restart,
 cache and limit isolation between teams, audit streams, the audit file's chain check through the CLI); and two more checks in `tests/e2e/`. Phase 11 added 158: the statistics helpers (`test_quality_stats.py`); the judge's prompt layout, strict parsing, injection fencing, verdict cache, budget and retries (`test_quality_judge.py`);
 the live sampler: what is and is not sampled, the sensitive-text filter, queue and budget limits, failure isolation and the cache-audit bands (`test_quality_service.py`); the review queue, page and report (`test_human_review.py`);
 the routing-quality analysis (`test_routing_quality.py`); the regression checker with its golden tests (`test_regress.py`); the API, including streams and a cache audit against real Redis (`tests/integration/test_quality_api.py`);
 and the dashboard row (`test_monitoring_config.py`). Deliberately breaking each of the sampler's safety properties (the sensitive-text skip, the team filter, the 1/0 feed to the router, the audit band tally, failure isolation, no error text in logs,
-queue-full counting, the truncation notice, the stream completeness conditions) made at least one test fail. In the last full run, on the final code with the rebuilt Docker stack up (about 130 s), 732 passed, 1 was skipped and 1 failed. `tests/e2e/` checks a *running* stack and
+queue-full counting, the truncation notice, the stream completeness conditions) made at least one test fail. A later hardening round added 14 tests (`test_ci_config.py`: the workflow and the workload hash; the hyphenated `non-` guard in `test_cache_policy.py` and `tests/integration/test_cache.py`); putting the platform line endings back into the workload writer and removing the `non-` rule each made a test fail. In the last full run, with the Docker stack up (about 100 s), 851 passed, 1 was skipped and 1 failed. `tests/e2e/` checks a *running* stack and
 skips when it is down; with `AUTH_MODE=required` pass `GATEWAY_API_KEY` (a member key) and, if set, `METRICS_TOKEN`. The skipped test only runs against such a stack. The failure is
 `test_grafana_datasource_and_dashboard_are_provisioned`, which logs in to Grafana as `admin` with `$GRAFANA_ADMIN_PASSWORD` (default `admin`) and fails when the Grafana volume holds a different admin password, as it does
 on the author's machine: it says nothing about the gateway.
+
+### Continuous integration
+
+`.github/workflows/ci.yml` runs on every push to `main`, every pull request and by hand. GitHub Actions is free for public repositories. The workflow can only read the repository (`permissions: contents: read`) and uses no secret and no real provider.
+
+- **tests**: `python -m pytest --ignore=tests/e2e` on Python 3.12, with the same Redis Stack image as `docker-compose.yml` as a service. torch and sentence-transformers are not installed (the tests use a fake embedder), which keeps the job small. `tests/e2e` needs the Docker stack and is left out.
+- **regression**: installs CPU-only torch like the Dockerfile, rebuilds the workload from the dataset revisions pinned in `eval/datasets/manifest.json` (`python -m eval.build_dataset --pinned`), fails if that changes the manifest, replays the mock benchmark with the real MiniLM model and Redis (`python -m eval.regress run`) and compares it with the committed baseline. Exit 1 means a cache or routing number got worse, exit 2 that the run is not comparable. The replayed report is kept as a build artifact.
+
+The workload hash recorded in the manifest and the baseline is taken over LF line endings. The file used to be written with the platform's line endings, so a Windows build and a Linux build of the same workload had different hashes and the regression job could never have matched the baseline on a Linux runner. This was found by running the job's steps in a container before the first push; `tests/unit/test_ci_config.py` now pins it.
+
+**Verified:** the workflow file is checked by `tests/unit/test_ci_config.py` (both jobs, triggers, read-only permissions, no secret, only versioned `actions/*` steps, the same Redis image and Python version as the project, CPU torch installed before the other requirements). The commands of the *tests* job ran in a clean `python:3.12-slim` container next to the project's Redis Stack (739 passed and 2 skipped, namely the test that needs the real MiniLM model and the check of a locally built workload; torch absent). The steps of the *regression* job ran in a Linux container from the project's image on a copy of the tracked files plus the new ones, without `.env` or local configuration, offline and with the datasets and the model taken from local caches (so the download step was not exercised): the workload was rebuilt from the pinned revisions with the same hash, and the replay matched the committed baseline on all 13 metrics (+0.0%).
+**Not verified:** the workflow has never run on GitHub itself. Its first run can still find a problem that a container does not show (the hosted runner, the download of the model and datasets, the action versions, the Redis service container), so read that first run as part of the test. The regression job also assumes the replay is bit-for-bit stable across CPUs; a hit decided at exactly the threshold could flip on different hardware, and the replayed report (the build artifact) is then the place to look.
 
 ## Current limitations
 

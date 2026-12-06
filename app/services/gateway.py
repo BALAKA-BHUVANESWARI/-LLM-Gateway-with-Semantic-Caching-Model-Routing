@@ -49,6 +49,7 @@ class GatewayResult:
     cache: str = "MISS"        # MISS | HIT-EXACT | HIT-SEMANTIC
     routing: str = "n/a"       # classifier:complexity:source, or "cache"
     similarity: float | None = None
+    verifier_score: float | None = None   # semantic hits while the verifier is on: its probability that the question is the same
     saved_usd: float = 0.0
     source_id: str = ""        # cache hits: fingerprint of the request the entry came from
     rate: RateInfo | None = None
@@ -366,6 +367,8 @@ class GatewayService:
         metrics.ROUTING_DECISIONS.labels(decision.source, decision.classifier, decision.complexity, decision.tier).inc()
         if decision.policy:
             metrics.ROUTING_POLICY_DECISIONS.labels(decision.policy, decision.model).inc()
+        if decision.price_guard:
+            metrics.ROUTING_PRICE_GUARD.labels(decision.price_guard["replaced"], decision.model).inc()
         log.info("routing_decision", extra={"fields": {
             "team": team_id, "model": decision.model, "provider": info.provider, "source": decision.source,
             "classifier": decision.classifier, "complexity": decision.complexity, "tier": decision.tier,
@@ -435,6 +438,7 @@ class GatewayService:
         log.info("cache_hit", extra={"fields": {
             "team": team_id, "cache": kind, "model": e.model, "provider": e.provider,
             "similarity": round(lookup.similarity, 4) if lookup.similarity is not None else None,
+            **({"verifier_score": round(lookup.verifier_score, 4)} if lookup.verifier_score is not None else {}),
             "saved_usd": round(e.cost_usd, 8), "cost_simulated": e.cost_simulated,
             "latency_ms": round(latency_ms, 2)}})
         response = ChatCompletionResponse(
@@ -446,7 +450,7 @@ class GatewayService:
         return GatewayResult(
             response, e.provider, e.model, Cost(0.0, 0.0, 0.0, e.cost_simulated), latency_ms,
             cache=f"HIT-{kind.upper()}", routing="cache", similarity=lookup.similarity, saved_usd=e.cost_usd,
-            source_id=e.source_id,
+            source_id=e.source_id, verifier_score=lookup.verifier_score,
         )
 
 

@@ -34,8 +34,21 @@ SEMANTIC_SIMILARITY = Histogram(
 )
 SEMANTIC_REJECTED = Counter(
     "gateway_semantic_rejected_total", "Nearest neighbours rejected", ["reason"]
-)  # below_threshold | guard_mismatch | expired
+)  # below_threshold | guard_mismatch | expired | verifier_rejected | verifier_unavailable
 CACHE_ERRORS = Counter("gateway_cache_errors_total", "Cache backend errors (fail-open)", ["op"])
+
+# ---- verification of semantic hits (second stage; only while CACHE_VERIFIER_ENABLED=true) ----
+VERIFIER_CHECKS = Counter(
+    "gateway_cache_verifier_checks_total", "Semantic cache candidates the verifier looked at", ["result"]
+)  # accepted | rejected | error | timeout | unverifiable (cached entry without its question text)
+VERIFIER_SECONDS = Histogram(
+    "gateway_cache_verifier_seconds", "Time spent verifying one candidate (queue time included)",
+    buckets=(0.005, 0.01, 0.025, 0.05, 0.1, 0.2, 0.4, 1.0),
+)
+VERIFIER_SCORE = Histogram(
+    "gateway_cache_verifier_score", "The verifier's probability that a candidate asks the same question",
+    buckets=(0.05, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 0.95, 0.99, 1.0),
+)
 
 # ---- routing (Phase 3) ----
 ROUTING_DECISIONS = Counter(
@@ -49,6 +62,10 @@ CLASSIFIER_LATENCY = Histogram(
 # ---- advanced routing (Phase 9): what the decision engine currently believes about each model ----
 ROUTING_POLICY_DECISIONS = Counter(
     "gateway_routing_policy_decisions_total", "Scored-engine routing decisions", ["policy", "model"]
+)
+ROUTING_PRICE_GUARD = Counter(
+    "gateway_routing_price_guard_total",
+    "Easy questions answered by a strong-tier model because the cheap-tier pick was not expected to cost less", ["from_model", "to_model"],
 )
 ROUTING_MODEL_LATENCY_MS = Gauge(
     "gateway_routing_model_latency_ms", "Median latency of recent requests per model, as seen by the routing engine", ["model"]

@@ -106,6 +106,8 @@ async def chat_completions(
     response.headers["X-Cache"] = result.cache
     if result.cache == "HIT-SEMANTIC" and result.similarity is not None:
         response.headers["X-Cache-Similarity"] = f"{result.similarity:.4f}"
+    if result.cache == "HIT-SEMANTIC" and result.verifier_score is not None:
+        response.headers["X-Cache-Verifier-Score"] = f"{result.verifier_score:.4f}"
     if result.source_id and request.app.state.gateway.settings.debug_headers:  # evaluation only
         response.headers["X-Cache-Source-Id"] = result.source_id
     response.headers["X-Model-Used"] = result.model

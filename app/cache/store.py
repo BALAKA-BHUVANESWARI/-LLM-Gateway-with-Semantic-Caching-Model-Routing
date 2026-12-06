@@ -18,6 +18,7 @@ from ..config import CacheSettings
 from ..schemas.chat import ChatCompletionRequest
 from .embeddings import EMBEDDING_DIM
 from .policy import Eligibility, exact_hash, guard_signature, last_user_message, semantic_scope
+from .verifier import MAX_CHARS, VerifierError, VerifierTimeout
 
 log = logging.getLogger("gateway.cache")
 BACKOFF_S = 10  # after a Redis error, skip the cache for a while instead of erroring per request
@@ -50,6 +51,8 @@ class Lookup:
     similarity: float | None = None   # nearest-neighbour similarity, even if rejected
     vector: bytes | None = None
     guard: str = ""
+    question: str = ""                # the new question as it is stored with a semantic entry (only kept while the verifier is on)
+    verifier_score: float | None = None   # the verifier's probability for the candidate it checked
     layer_latency_s: dict = field(default_factory=dict)
 
 
@@ -58,10 +61,11 @@ def _s(value) -> str:
 
 
 class CacheService:
-    def __init__(self, redis: aioredis.Redis, embedder, cfg: CacheSettings) -> None:
+    def __init__(self, redis: aioredis.Redis, embedder, cfg: CacheSettings, verifier=None) -> None:
         self.redis = redis
         self.embedder = embedder
         self.cfg = cfg
+        self.verifier = verifier        # None = semantic hits are served on similarity and the lexical guards alone
         self.index_name = f"{cfg.prefix}:idx"
         self._index_ready = False
         self._down_until = 0.0
@@ -89,7 +93,11 @@ class CacheService:
         try:
             await self.redis.ping()
             await self.ensure_index()
-            return {"redis": True, "index": True, "embedder_loaded": getattr(self.embedder, "loaded", True)}
+            out = {"redis": True, "index": True, "embedder_loaded": getattr(self.embedder, "loaded", True)}
+            if self.verifier is not None:
+                out["verifier"] = {"enabled": True, "loaded": getattr(self.verifier, "loaded", True), "model": self.cfg.verifier_model,
+                                   "threshold": self.cfg.verifier_threshold}
+            return out
         except Exception as exc:
             return {"redis": False, "error": type(exc).__name__}
 
@@ -131,6 +139,7 @@ class CacheService:
     async def _semantic_lookup(self, lk: Lookup, request: ChatCompletionRequest) -> None:
         question = last_user_message(request)
         lk.guard = guard_signature(question)
+        lk.question = question[:MAX_CHARS]
         t0 = time.perf_counter()
         vec = await self.embedder.embed(question)
         lk.vector = vec.tobytes()
@@ -138,7 +147,7 @@ class CacheService:
             await self.ensure_index()
         q = (
             Query(f"(@scope:{{{lk.scope}}})=>[KNN 1 @embedding $vec AS dist]")
-            .sort_by("dist").return_fields("dist", "response", "guard").dialect(2)
+            .sort_by("dist").return_fields("dist", "response", "guard", *(("question",) if self.verifier is not None else ())).dialect(2)
         )
         res = await self.redis.ft(self.index_name).search(q, query_params={"vec": lk.vector})
         lk.layer_latency_s["semantic"] = time.perf_counter() - t0  # includes embedding time
@@ -157,7 +166,42 @@ class CacheService:
         if entry.expires_at < time.time():  # belt and braces: index may lag key expiry
             metrics.SEMANTIC_REJECTED.labels("expired").inc()
             return
+        if self.verifier is not None and not await self._verified(lk, lk.question, _s(getattr(doc, "question", ""))):
+            return
         lk.kind, lk.entry = "semantic", entry
+
+    async def _verified(self, lk: Lookup, question: str, cached_question: str) -> bool:
+        """Ask the verifier whether the cached question is the same as the new one. Only a clear yes returns True: an entry without its
+        question text, an error, a timeout and a score that is not a probability are all a no, so a broken verifier costs hits, never
+        correctness."""
+        t0 = time.perf_counter()
+        score: float | None = None
+        if not cached_question:
+            result = "unverifiable"           # stored before the verifier was switched on: there is nothing to compare with
+        else:
+            try:
+                value = await self.verifier.score(question, cached_question)
+                if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0.0 <= value <= 1.0:   # NaN fails the range test too
+                    raise VerifierError("the score is not a probability")
+                score = float(value)
+                result = "accepted" if score >= self.cfg.verifier_threshold else "rejected"
+            except VerifierTimeout:
+                result = "timeout"
+            except Exception as exc:          # the model, its thread pool or the score check: never a reason to serve
+                result = "error"
+                log.warning("cache_verifier_error", extra={"fields": {"error": type(exc).__name__}})
+        elapsed = time.perf_counter() - t0
+        lk.layer_latency_s["verifier"] = elapsed
+        lk.verifier_score = score
+        metrics.VERIFIER_CHECKS.labels(result).inc()
+        metrics.VERIFIER_SECONDS.observe(elapsed)
+        if score is not None:
+            metrics.VERIFIER_SCORE.observe(score)
+        if result != "accepted":
+            metrics.SEMANTIC_REJECTED.labels("verifier_rejected" if result == "rejected" else "verifier_unavailable").inc()
+            log.info("cache_verifier_declined", extra={"fields": {
+                "result": result, "similarity": round(lk.similarity or 0.0, 4), "score": None if score is None else round(score, 4)}})
+        return result == "accepted"
 
     # ---- store --------------------------------------------------------------------
     async def store(self, lk: Lookup, entry_data: dict) -> None:
@@ -171,9 +215,11 @@ class CacheService:
             await self.redis.set(lk.exact_key, payload, ex=self.cfg.ttl_s)
             if lk.eligibility.semantic and lk.vector is not None:
                 key = f"{self.cfg.prefix}:sem:{lk.team}:{uuid.uuid4().hex}"
+                fields = {"scope": lk.scope, "embedding": lk.vector, "response": payload, "guard": lk.guard}
+                if self.verifier is not None and lk.question:
+                    fields["question"] = lk.question      # without the verifier no question text is ever written to Redis
                 async with self.redis.pipeline(transaction=False) as pipe:
-                    pipe.hset(key, mapping={
-                        "scope": lk.scope, "embedding": lk.vector, "response": payload, "guard": lk.guard})
+                    pipe.hset(key, mapping=fields)
                     pipe.expire(key, self.cfg.ttl_s)
                     await pipe.execute()
         except Exception as exc:
@@ -197,4 +243,6 @@ class CacheService:
         return deleted
 
     async def aclose(self) -> None:
+        if self.verifier is not None and hasattr(self.verifier, "close"):
+            self.verifier.close()
         await self.redis.aclose()

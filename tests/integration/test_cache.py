@@ -68,6 +68,16 @@ def test_guard_blocks_high_similarity_with_different_numbers(make_cached_client)
     assert ask(c, "Is a Python list not safe to use").headers["x-cache"] == "MISS"  # negation differs
 
 
+def test_guard_blocks_a_hyphenated_non_prefix_in_both_directions(make_cached_client):
+    """Found by the quality audit with the real model: 'non-leap year' was answered from the 'leap year' entry (cosine 0.94)."""
+    c = make_cached_client(SEMANTIC_THRESHOLD="0.6")
+    ask(c, "How many days are in a leap year?")
+    assert ask(c, "How many days are in a non-leap year?").headers["x-cache"] == "MISS"        # stored without 'non-', asked with it
+    assert ask(c, "How many days are in a non-leap year?").headers["x-cache"] == "HIT-EXACT"   # and now it has its own entry
+    ask(c, "What is a non-profit board?", team="team-b")
+    assert ask(c, "What is a profit board?", team="team-b").headers["x-cache"] == "MISS"       # stored with 'non-', asked without it
+
+
 def test_team_isolation_for_exact_and_semantic(make_cached_client):
     c = make_cached_client(SEMANTIC_THRESHOLD="0.6")
     ask(c, team="team-a")

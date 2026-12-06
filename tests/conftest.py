@@ -127,13 +127,13 @@ def make_cached_client():
         pytest.skip("Redis Stack not reachable; run `docker compose up -d redis`")
     prefixes, services, clients = [], [], []
 
-    def _make(embedder=None, **env):
+    def _make(embedder=None, verifier=None, **env):
         prefix = f"test-{uuid.uuid4().hex[:8]}"
         prefixes.append(prefix)
         env = {"PRICING_FILE": "config/pricing.yaml", "CACHE_PREFIX": prefix, "REDIS_URL": REDIS_URL,
                "LIMITS_ENABLED": "false", "RETRY_MAX_ATTEMPTS": "1", **env}
         settings = load_settings(env)
-        cache = CacheService(aioredis.from_url(REDIS_URL), embedder or FakeEmbedder(), settings.cache)
+        cache = CacheService(aioredis.from_url(REDIS_URL), embedder or FakeEmbedder(), settings.cache, verifier)
         services.append(cache)
         # `with` keeps ONE event loop alive for the whole test (async Redis connections are loop-bound)
         client = TestClient(create_app(settings=settings, cache=cache, env=env)).__enter__()

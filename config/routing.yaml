@@ -11,6 +11,14 @@
 # Override with ROUTING_ENGINE=tiered|scored.
 engine: scored
 
+# Tiered engine only. A tier is a label, not a price: gemini-3.5-flash-lite ("cheap") lists $2.50 per 1M output tokens and openai/gpt-oss-120b
+# ("strong") $0.71, and a saved 40-question trial paid 72% more for the questions routed to the "cheap" one. With require_saving an easy question
+# goes to a cheap-tier model only if that model is expected to cost LESS per answer than the cheapest strong-tier model (real prices in
+# config/pricing.yaml x the expected output length, measured once there is history); otherwise the strong model answers. A team that forces a tier
+# or uses objective: latency is not second-guessed. false = trust the labels. Override with ROUTING_REQUIRE_SAVING=true|false.
+# The scored engine does not use this: its utility already weighs the expected cost.
+require_saving: true
+
 classifier: rules          # rules | ml   (ml needs router/artifacts/router.joblib: python -m router.train)
 ml_model_path: router/artifacts/router.joblib
 ml_min_confidence: 0.0     # ml predictions below this confidence fall back to the rules (0 = never)

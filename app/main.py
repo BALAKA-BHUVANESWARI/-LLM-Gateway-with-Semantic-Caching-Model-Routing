@@ -20,6 +20,7 @@ import redis.asyncio as aioredis
 
 from .cache.embeddings import SentenceTransformerEmbedder
 from .cache.store import CacheService
+from .cache.verifier import CrossEncoderVerifier
 from . import metrics
 from .config import Pricing, Settings, load_limits, load_pricing, load_routing, load_settings, setup_logging
 from .services.limits import LimitService
@@ -70,10 +71,14 @@ def create_app(
     providers = providers if providers is not None else build_providers(settings, env)
 
     if cache is None and settings.cache.enabled:
+        cc = settings.cache
+        verifier = (CrossEncoderVerifier(cc.verifier_model, cc.verifier_revision, cc.verifier_timeout_ms / 1000, cc.verifier_concurrency)
+                    if cc.verifier_enabled and cc.semantic_enabled else None)       # no semantic cache, nothing to verify
         cache = CacheService(
-            aioredis.from_url(settings.cache.redis_url, socket_connect_timeout=1, socket_timeout=2),
-            SentenceTransformerEmbedder(settings.cache.embedding_model),
-            settings.cache,
+            aioredis.from_url(cc.redis_url, socket_connect_timeout=1, socket_timeout=2),
+            SentenceTransformerEmbedder(cc.embedding_model),
+            cc,
+            verifier,
         )
 
     router: ModelRouter | None = None            # assigned below; the lifespan reads them when the app starts
@@ -85,6 +90,13 @@ def create_app(
         if cache is not None:
             if hasattr(cache.embedder, "load") and not getattr(cache.embedder, "loaded", True):
                 await asyncio.to_thread(cache.embedder.load)  # load the model before serving traffic
+            verifier = getattr(cache, "verifier", None)
+            if verifier is not None and hasattr(verifier, "load") and not getattr(verifier, "loaded", True):
+                try:
+                    await asyncio.to_thread(verifier.load)
+                except Exception as exc:  # stay available: without a verifier every semantic candidate is declined, exact hits still work
+                    logging.getLogger("gateway.cache").error(
+                        "cache_verifier_unavailable_at_startup", extra={"fields": {"error": f"{type(exc).__name__}: {exc}"[:200]}})
             try:
                 await cache.ensure_index()
             except Exception as exc:  # Redis not up yet: stay available, retry lazily
@@ -130,6 +142,9 @@ def create_app(
         router = ModelRouter(routing_cfg, pricing, set(providers), ml, provider_ok=reliability.available, model_ok=reliability.model_available,
                              cross_tier_fallback=settings.reliability.fallback_cross_tier,
                              stats=StatsRegistry(profiles), profiles=profiles)
+        for inversion in router.price_inversions():     # a "cheap" model that is not cheaper than a "strong" one: say so at startup
+            logging.getLogger("gateway.routing").warning("routing_price_inversion", extra={"fields": {
+                **inversion, "engine": routing_cfg.engine, "require_saving": routing_cfg.require_saving}})
         if settings.routing_stats_persist:
             stats_persistence = StatsPersistence(
                 aioredis.from_url(settings.cache.redis_url, socket_connect_timeout=1, socket_timeout=2),
