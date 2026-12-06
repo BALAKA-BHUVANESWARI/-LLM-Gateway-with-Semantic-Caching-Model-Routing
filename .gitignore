@@ -9,5 +9,9 @@ eval/datasets/raw/
 eval/datasets/workload.jsonl
 eval/reports/**/raw/
 config/routing.local.yaml
+eval/reports/regress_run/
+eval/reports/routing_quality/
+eval/datasets/human/*
+!eval/datasets/human/README.md
 secrets/
 data/

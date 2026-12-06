@@ -38,6 +38,12 @@ services:
       TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}                     # CIDRs of a reverse proxy in front of the gateway, if any
       AUDIT_REDIS_STREAM: ${AUDIT_REDIS_STREAM:-true}           # audit events survive restarts and can be queried per team
       AUDIT_LOG_PATH: ${AUDIT_LOG_PATH:-/srv/data/audit/audit.jsonl}   # tamper-evident file on the audit-data volume
+      QUALITY_ENABLED: ${QUALITY_ENABLED:-}                     # live answer-quality judging, OFF unless config/quality.yaml or this turns it on (README: Advanced evaluation)
+      QUALITY_JUDGE_MODEL: ${QUALITY_JUDGE_MODEL:-}             # a model from config/pricing.yaml; its provider receives the sampled questions and answers
+      QUALITY_SAMPLE_RATE: ${QUALITY_SAMPLE_RATE:-}             # 0..1 share of routed answers judged
+      QUALITY_CACHE_AUDIT_RATE: ${QUALITY_CACHE_AUDIT_RATE:-}   # 0..1 share of semantic cache hits audited
+      QUALITY_MAX_JUDGE_TOKENS_PER_DAY: ${QUALITY_MAX_JUDGE_TOKENS_PER_DAY:-}   # rolling 24 h cap on judge tokens (number or "unlimited")
+      QUALITY_TEAMS: ${QUALITY_TEAMS:-}                         # comma separated: judge only these teams' traffic (empty = all)
     volumes:
       - ./eval/reports:/srv/eval/reports:ro        # last evaluation summary -> gateway_eval_* gauges
       - audit-data:/srv/data/audit                 # the audit log (hash-chained JSONL) outlives the container

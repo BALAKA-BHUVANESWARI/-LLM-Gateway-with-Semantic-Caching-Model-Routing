@@ -101,3 +101,60 @@ def test_no_secrets_in_compose_or_env_example():
     for line in Path(".env.example").read_text().splitlines():
         if line.startswith(("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GROQ_API_KEY", "GEMINI_API_KEY")):
             assert line.split("=", 1)[1].strip() == ""
+
+
+# ---- Phase 11: answer quality and cache precision --------------------------------------------------------------------
+def metric_labels():
+    """Metric name -> the label names it really has, read from the registered collectors."""
+    out = {}
+    for obj in vars(app.metrics).values():
+        name, labels, kind = getattr(obj, "_name", None), getattr(obj, "_labelnames", None), getattr(obj, "_type", None)
+        if name is None or labels is None:
+            continue
+        names = {name} | ({name + "_total"} if kind == "counter" else set()) | ({name + s for s in ("_bucket", "_sum", "_count")} if kind == "histogram" else set())
+        for n in names:
+            out[n] = set(labels) | ({"le"} if kind == "histogram" else set())
+    return out
+
+
+def test_dashboard_queries_only_use_labels_the_metrics_really_have():
+    labels = metric_labels()
+    for panel in dashboard()["panels"]:
+        for t in panel.get("targets", []):
+            expr = t["expr"]
+            known = set().union(*(labels.get(m, set()) for m in re.findall(r"\bgateway_[a-z0-9_]+", expr)))
+            for group in re.findall(r"\b(?:by|without)\s*\(([^)]*)\)", expr):
+                wanted = {g.strip() for g in group.split(",") if g.strip()}
+                assert wanted <= known, f"{panel['title']!r}: groups by {sorted(wanted - known)}, which no metric in the query has"
+            for metric, matchers in re.findall(r"\b(gateway_[a-z0-9_]+)\{([^}]*)\}", expr):
+                used = set(re.findall(r"([a-z_]+)\s*(?:=~|!~|!=|=)", matchers))
+                assert used <= labels.get(metric, set()), f"{panel['title']!r}: {metric} has no label {sorted(used - labels.get(metric, set()))}"
+
+
+def test_the_quality_row_is_there_and_covers_judging_cache_precision_and_the_budget():
+    d = dashboard()
+    row = next(p for p in d["panels"] if p["type"] == "row" and "Phase 11" in p["title"])
+    titles = " | ".join(p["title"].lower() for p in d["panels"] if p["type"] != "row" and p["gridPos"]["y"] > row["gridPos"]["y"])
+    for needle in ("answers judged", "judged adequate", "cache hits audited", "cache precision", "judge tokens", "judge budget",
+                   "adequate share by model", "similarity band", "routing engine's quality", "judge jobs", "average judge score"):
+        assert needle in titles, f"no quality panel mentioning '{needle}'"
+    quality_exprs = " ".join(t["expr"] for p in d["panels"] if p["type"] != "row" and p["gridPos"]["y"] > row["gridPos"]["y"] for t in p["targets"])
+    for metric in ("gateway_quality_judgements_total", "gateway_quality_adequate_total", "gateway_cache_audit_total",
+                   "gateway_quality_judge_tokens_total", "gateway_quality_budget_used_ratio", "gateway_routing_model_quality"):
+        assert metric in quality_exprs
+
+
+def test_the_quality_metrics_never_carry_text_teams_or_keys_as_labels():
+    labels = metric_labels()
+    for name, names in labels.items():
+        if "quality" in name or "cache_audit" in name:
+            assert names <= {"kind", "outcome", "model", "complexity", "adequate", "band", "verdict", "simulated", "le"}, (name, names)
+
+
+def test_compose_passes_the_quality_settings_through_but_never_switches_them_on():
+    env = yaml.safe_load(Path("docker-compose.yml").read_text())["services"]["app"]["environment"]
+    names = {k for k in env if k.startswith("QUALITY_")}
+    assert {"QUALITY_ENABLED", "QUALITY_JUDGE_MODEL", "QUALITY_SAMPLE_RATE", "QUALITY_CACHE_AUDIT_RATE",
+            "QUALITY_MAX_JUDGE_TOKENS_PER_DAY", "QUALITY_TEAMS"} <= names
+    assert all(env[k].endswith(":-}") for k in names), "an unset quality variable must stay empty so config/quality.yaml (off) decides"
+    assert not [l for l in Path(".env.example").read_text().splitlines() if l.startswith("QUALITY_")]   # only commented examples

@@ -58,12 +58,21 @@ ROUTING_MODEL_ERROR_RATE = Gauge(
 )
 
 
+ROUTING_MODEL_QUALITY = Gauge(
+    "gateway_routing_model_quality",
+    "Share of good-enough answers the routing engine expects per model and complexity (prior blended with judge measurements)",
+    ["model", "complexity"],
+)
+
+
 def record_model_stats(model: str, stats) -> None:
     """Publish the routing engine's current view of one model (labels are bounded: models come from pricing.yaml)."""
     latency = stats.median_latency(model)
     if latency is not None:
         ROUTING_MODEL_LATENCY_MS.labels(model).set(latency)
     ROUTING_MODEL_ERROR_RATE.labels(model).set(stats.error_rate(model))
+    for complexity in ("easy", "hard"):
+        ROUTING_MODEL_QUALITY.labels(model, complexity).set(stats.estimate(model, complexity).quality)
 
 
 # ---- reliability & usage controls (Phase 5) ----
@@ -89,6 +98,26 @@ AUDIT_FAILURES = Counter("gateway_audit_write_failures_total", "Audit events a s
 AUDIT_SUPPRESSED = Counter(
     "gateway_audit_suppressed_total", "Repeated failure events folded into one (audit flood protection)", ["type"]
 )
+
+# ---- answer quality (Phase 11). Labels are fixed vocabularies or model names from pricing.yaml: never text, teams or keys. ----
+QUALITY_JUDGEMENTS = Counter(
+    "gateway_quality_judgements_total", "Judge jobs by purpose and outcome", ["kind", "outcome"]
+)  # kind: response | cache_hit ; outcome: scored | failed | budget | skipped | dropped
+QUALITY_SCORE = Histogram(
+    "gateway_quality_judge_score", "The judge's mean 1-5 score of sampled routed answers", ["model", "complexity"],
+    buckets=(1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5),
+)
+QUALITY_ADEQUATE = Counter(
+    "gateway_quality_adequate_total", "Sampled routed answers by the judge's verdict (correct and relevant, or not)",
+    ["model", "complexity", "adequate"],
+)
+CACHE_AUDIT = Counter(
+    "gateway_cache_audit_total", "Audited semantic cache hits: was the cached answer adequate for the new question?", ["band", "verdict"]
+)  # band: similarity band (<0.92 ... >=0.98) ; verdict: adequate | inadequate
+JUDGE_TOKENS = Counter("gateway_quality_judge_tokens_total", "Tokens spent on judge calls")
+JUDGE_COST_USD = Counter("gateway_quality_judge_cost_usd_total", "Estimated cost of judge calls (not actual billing)", ["simulated"])
+QUALITY_QUEUE_DEPTH = Gauge("gateway_quality_queue_depth", "Judge jobs waiting")
+QUALITY_BUDGET_USED = Gauge("gateway_quality_budget_used_ratio", "Share of the rolling judge-token budget used")
 
 # ---- HTTP level, routing savings, last evaluation (Phase 6) ----
 HTTP_REQUESTS = Counter("gateway_http_requests_total", "HTTP requests handled", ["route", "status"])

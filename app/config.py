@@ -134,6 +134,7 @@ class Settings(BaseModel):
     routing_stats_persist: bool = False      # ROUTING_STATS_PERSIST: keep routing statistics in Redis across restarts
     routing_stats_flush_s: float = 10.0      # at most one Redis write per this many seconds
     security_config: Path = Path("config/security.yaml")   # SECURITY_CONFIG: auth mode, request limits, audit log, team access
+    quality_config: Path = Path("config/quality.yaml")     # QUALITY_CONFIG: judge model, sampling rates, token budget (off by default)
 
 
 def load_settings(env: Mapping[str, str] | None = None) -> Settings:
@@ -170,6 +171,7 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
     s.routing_stats_persist = env.get("ROUTING_STATS_PERSIST", "false").lower() in ("1", "true", "yes")
     s.routing_stats_flush_s = float(env.get("ROUTING_STATS_FLUSH_S", s.routing_stats_flush_s))
     s.security_config = Path(env.get("SECURITY_CONFIG", s.security_config))
+    s.quality_config = Path(env.get("QUALITY_CONFIG", s.quality_config))
     c = s.cache
     c.enabled = env.get("CACHE_ENABLED", "true").lower() in ("1", "true", "yes")
     c.semantic_enabled = env.get("SEMANTIC_CACHE_ENABLED", "true").lower() in ("1", "true", "yes")

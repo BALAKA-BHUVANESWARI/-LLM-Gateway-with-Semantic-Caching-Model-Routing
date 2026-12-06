@@ -3,8 +3,9 @@
 OpenAI-compatible gateway in front of multiple LLM providers, built in seven phases.
 The full README (architecture, results, interview notes) is written in Phase 7.
 
-**Status: Phases 1-6 and 8-10 complete** — proxy, providers, caching, routing, evaluation, reliability/limits, monitoring,
-streaming + tool calling, the scored routing engine, and security/multi-tenancy (API keys, roles, audit log, abuse limits). Phase 11 (advanced evaluation) is planned.
+**Status: Phases 1-6 and 8-11 complete** — proxy, providers, caching, routing, evaluation, reliability/limits, monitoring,
+streaming + tool calling, the scored routing engine, and security/multi-tenancy (API keys, roles, audit log, abuse limits). and advanced evaluation (an LLM judge, human-review tooling, routing-quality and cache-precision measurement, regression checks).
+**No human labels exist yet**, so the judge is unvalidated: read [Advanced evaluation](#advanced-evaluation-phase-11) before trusting a judged number.
 **Security is OFF by default** (so local demos need no key): read [Security and multi-tenancy](#security-and-multi-tenancy-phase-10) before putting the gateway on any port other people can reach.
 
 ## Run locally
@@ -54,11 +55,12 @@ The app container runs as an unprivileged user (uid 10001) with all Linux capabi
 
 ### Monitoring
 
-The dashboard (42 panels) covers: total requests and status codes, end-to-end latency (avg / P50 / P95), exact vs semantic hit rate, cache outcomes and misses,
+The dashboard (53 panels) covers: total requests and status codes, end-to-end latency (avg / P50 / P95), exact vs semantic hit rate, cache outcomes and misses,
 semantic similarity and rejections, estimated cost by model, tokens, cache and routing savings, model distribution, routing decisions, LLM latency by model,
 provider failures, retries, fallbacks, circuit breaker state, rate-limit violations, team budget usage, fail-open backend errors, and the last offline
 evaluation run's false-hit rate and cost savings (static gauges loaded from `eval/reports/threshold_0.96/summary.json`: *not live traffic*), and a *Security and access* row
-(authentication outcomes, access denials by reason, address lockouts, audit events recorded and audit events that could not be stored).
+(authentication outcomes, access denials by reason, address lockouts, audit events recorded and audit events that could not be stored), and an *Answer quality and cache precision* row (Phase 11: judged adequacy per model,
+cache precision per similarity band, judge spend; empty until quality sampling is switched on).
 Metric labels are bounded (model/provider/route templates; `team` appears only on the budget gauge, and only for teams in `config/limits.yaml`, else `other`).
 
 Caveats: costs are estimates (simulated for mock models) and the routing saving is a counterfactual against `DEFAULT_MODEL`; percentiles come from histogram buckets;
@@ -290,7 +292,8 @@ one Redis overwrite each other's snapshot, last writer wins).
 **The priors are assumptions.** `config/model_profiles.yaml` holds the starting beliefs per tier (expected quality for easy/hard queries, latency, output tokens) with
 per-model overrides. Latency and token overrides for the Groq and Gemini models are rounded central values from real runs on 2026-12-01 (those runs used different
 `max_tokens` and reasoning settings, so they are not precise). **Quality is not measured for any model**: the numbers encode the same judgement as `tier` in `pricing.yaml`
-and matter mostly through the policy's `min_quality` floor. Measured quality can be fed in with `StatsRegistry.observe_quality` (that is what Phase 11's judge is for).
+and matter mostly through the policy's `min_quality` floor. Measured quality can be fed in with `StatsRegistry.observe_quality`: Phase 11's judge does that when you switch it on
+([Advanced evaluation](#advanced-evaluation-phase-11)); it is off by default, so with the shipped configuration these numbers stay assumptions.
 
 **Policies.** Built-in presets: `balanced` (shipped default), `cost`, `latency`, `quality`. A team picks one with `teams.<name>.policy` (the legacy `objective: cost|latency` means
 the preset of that name). Custom policies go under `policies:` and may `extends` a preset or another policy: `weights` (quality, cost, latency, availability), `min_quality` (one number
@@ -352,7 +355,7 @@ What this says, and what it does not:
   sent to the strong model: 17%, 32%, 24%, 54%. A router that is *cheaper than the oracle* gets there by under-routing hard queries, which is a quality risk this comparison cannot price.
   `balanced`, `cost`, `latency` and the tiered engine make identical decisions on this pool (the quality floor decides), and `quality` sends everything to the strong model.
 - **Conclusion: the default classifier stays `rules`.** Nothing here supports switching to ML, and a better router needs labels from *outcomes* (did the cheap model's answer pass a judge?), not from
-  text-difficulty proxies. That is Phase 11. Limits: 211 training queries, proxy labels, intervals only cover resampling the queries, simulated cost = list prices x the priors above.
+  text-difficulty proxies. [Phase 11](#advanced-evaluation-phase-11) provides the tools for that. Limits: 211 training queries, proxy labels, intervals only cover resampling the queries, simulated cost = list prices x the priors above.
 
 ## Security and multi-tenancy (Phase 10)
 
@@ -450,6 +453,122 @@ Content-Security-Policy, kept nothing in `localStorage`/`sessionStorage` or the 
 Grafana logged no provisioning error. No real provider was called, so scrubbing of a key *echoed by a provider* is covered by tests that fake the upstream, not by a real one. Several gateway instances, a TLS proxy in front, and hostile
 clients on a real network were not tried.
 
+## Advanced evaluation (Phase 11)
+
+Until now the gateway's quality numbers were *assumed* (the Phase 9 priors) or measured only on mock answers (Phase 4). Phase 11 adds the means to measure answer quality and to notice when a change makes things worse:
+an **LLM judge** (on a sample of live traffic, or offline), tooling to build a **human-reviewed dataset** and to measure the judge against it, a **routing-quality** measurement, **cache precision** monitoring and a **regression check**.
+Everything that touches live traffic is **off by default**: with no configuration the gateway behaves as in Phase 10, calls no judge and sends no text anywhere new. The offline tools run on your machine (they are not in the Docker image).
+
+**What a judge score is, and is not.** It is the opinion of another language model. A judge tends to prefer answers written by its own model family, text inside an answer can try to talk it into a high score (the prompt fences the data and the reply must be
+strict JSON of integers, which limits that and does not remove it), and it has **not been measured against people on this project's data: there are no human labels in the repository.** The tooling to collect them is below; the labelling itself is work only a
+person can do. Read every judged number as "the judge thinks" until `python -m eval.human_review report` says how often the judge agrees with people.
+The rubric (`app/quality/judge.py`) scores an answer 1-5 on correctness, relevance, completeness and instruction following; an answer is **adequate** when correctness *and* relevance are both at least `adequate_at` (4). Verdicts are cached by a hash of
+everything they depend on (rubric version, judge model, the texts), so re-running an evaluation does not pay twice; the cache holds hashes and scores, never text. A golden test pins the prompt: changing it forces a `RUBRIC_VERSION` bump, because scores
+produced by different prompts must not be compared.
+
+### Live sampling (off by default)
+
+```ini
+# in .env (the judge's provider needs its API key there too), or edit config/quality.yaml
+QUALITY_ENABLED=true
+QUALITY_JUDGE_MODEL=gemini-3.5-flash-lite
+QUALITY_SAMPLE_RATE=0.05
+QUALITY_CACHE_AUDIT_RATE=0.5
+QUALITY_MAX_JUDGE_TOKENS_PER_DAY=50000
+```
+```powershell
+docker compose up -d app
+Invoke-RestMethod http://localhost:8010/v1/quality/stats        # needs the admin key when AUTH_MODE=required
+```
+Settings (`config/quality.yaml`; Docker passes the `QUALITY_*` variables through from `.env`, `QUALITY_TEAMS` is a comma-separated list, `QUALITY_MAX_JUDGE_TOKENS_PER_DAY` takes a number or `unlimited`): `sample_rate` is the share of eligible routed answers that are judged;
+`cache_audit_rate` the share of semantic cache hits (rarer, so a separate knob); `teams` restricts judging to those teams (empty = all); `feed_router` (below); `adequate_at`; `max_judge_tokens_per_day`, a rolling 24 h cap counted **per gateway process and forgotten on restart**;
+`min_interval_s` (judge calls at least this far apart); `max_queue` (waiting jobs); `max_chars` (how much of the question and of the answer the judge sees, and it is told how much was cut). The gateway **refuses to start** if the judge model is not in
+`pricing.yaml` or its provider has no API key, rather than failing on the first sample.
+
+**It cannot slow or fail a request.** The request path only draws a random number and, for a chosen request, puts a copy of the question and the answer on a bounded in-memory queue without waiting (a full queue drops the sample and counts it). One background worker
+judges one job at a time, paced by `min_interval_s`, and gives up on a job rather than wait out a provider's long rate limit. A failure while sampling or judging is caught, logged as the exception *type* only (an error text could echo a prompt) and counted in
+`gateway_quality_judgements_total{kind,outcome}`. Judge calls do compete for the judge provider's quota.
+
+**What is sampled.** Only requests a judge can grade fairly: **one plain user message** (no system prompt, no earlier turns, no tools: the judge could not see that context), **complete answers** (a stream only when it ended with `finish_reason: stop`; cut-off, failed and cancelled
+streams are not judged) and **text that does not look sensitive** (emails, phone numbers and long digit runs, SSN-, key- and token-like strings, "password", "my account"...: a pattern match, not a PII detector). Requests the random draw picks that fail these tests are counted as `skipped`; cut-off answers and requests from teams outside `teams` are ignored without being counted.
+
+**Privacy, plainly.** A judged request sends its question *and* the answer to the judge model's provider, a second third party next to the one that answered. Use `teams:` to limit judging to teams that agreed to it, and leave the feature off when prompts must not leave the gateway.
+The sampler keeps no prompt or answer beyond the in-memory queue, logs none and puts none in a metric label.
+
+**Measured quality can steer routing.** A judged routed answer is one measurement of that model for the question's complexity class (adequate = 1, not = 0), fed to the routing engine with `StatsRegistry.observe_quality` and blended with the Phase 9 prior like latency is:
+`(10*prior + n*measured) / (10 + n)`, n capped at 100 so old scores fade. `GET /v1/routing/stats` shows the result. Requests where the client named the model itself are judged and charted but **not** fed to the router (they have no complexity class). With `feed_router: false` quality is
+measured but never steers. The risk: measurements are gateway-wide, so with tenants you do not trust one tenant's traffic could steer routing for everybody; restrict `teams` or turn `feed_router` off.
+
+**Cache precision.** A semantic hit has a similarity score, and the false-hit risk lives in it. For a sampled hit the judge sees the *new* question and the *cached* answer (the cache stores no source text, by design) and says whether that answer is correct and relevant for the new question.
+Verdicts are tallied per similarity band (`<0.92`, `0.92-0.94`, `0.94-0.96`, `0.96-0.98`, `>=0.98`) with a Wilson 95% interval. Exact hits are not audited (same request, same team). Read a weak band as a reason to raise `SEMANTIC_THRESHOLD`, and read it with its sample size.
+
+**Where the numbers are.** `GET /v1/quality/stats` (admin; counts since this process started, Prometheus keeps the history): judgements by outcome, adequacy per model and class with intervals, cache precision per band, budget used, queue depth; with sampling off it answers `{"enabled": false}`.
+Prometheus: `gateway_quality_judgements_total{kind,outcome}`, `gateway_quality_adequate_total{model,complexity,adequate}`, `gateway_quality_judge_score{model,complexity}`, `gateway_cache_audit_total{band,verdict}`, `gateway_routing_model_quality{model,complexity}` (the engine's current estimate),
+`gateway_quality_judge_tokens_total`, `gateway_quality_judge_cost_usd_total`, `gateway_quality_queue_depth`, `gateway_quality_budget_used_ratio`; every label has a bounded set of values. The dashboard's *Answer quality and cache precision* row (11 panels) stays empty until sampling is switched on.
+
+### Offline tools
+
+None of these calls a provider unless you pass a judge model.
+
+**Human review** (`eval/human_review.py`): the ground truth a judge is measured against.
+```powershell
+python -m eval.human_review build --from-raw eval/reports/real_trial/raw --n 40      # a queue and a blind review page: eval/datasets/human/review.html
+#   open review.html in a browser, rate each answer on the four criteria, press "Download labels"
+python -m eval.human_review import $HOME\Downloads\labels-<you>.jsonl                  # validated, stored with who rated and when
+python -m eval.human_review judge --model gemini-3.5-flash-lite                       # the judge scores the same items (spends that provider's tokens)
+python -m eval.human_review report --calibration-check                                # reviewers' agreement, judge vs people
+```
+The page is blind (no model name, no judge score), offline (it makes no network requests; a Content-Security-Policy forbids them), keeps your progress in the browser until you download, and shows answer text as text only. Labels are validated strictly (four integers 1-5, a known item,
+a reviewer name), there is one label per item and reviewer, and the consensus of several reviewers is the mean per criterion, so a split decision counts as *not adequate*. The report gives reviewer agreement (Cohen's kappa with a bootstrap interval) and, for each judge, accuracy and kappa on adequate-or-not,
+rank correlation, and the **false-adequate rate**: the share of answers people rate inadequate that the judge lets through, which decides whether judged scores should be allowed to steer routing. Below 30 reviewed items, or below 10 of either kind, it says outright that nothing firm can be concluded.
+The 12 rows of `eval/datasets/judge_calibration.jsonl` were written by the assistant (`human_reviewed: false`); `build --calibration` queues them so a person can score them, which measures how good those labels were. `eval/datasets/human/` is git-ignored except its README.
+
+**Routing quality** (`eval/routing_quality.py`): does routing to a cheaper model cost answer quality?
+```powershell
+python -m eval.routing_quality --raw eval/reports/real_trial/raw                                  # uses the graders already on disk
+python -m eval.routing_quality --raw eval/reports/real_trial/raw --judge-model gemini-3.5-flash-lite     # also judges what is still ungraded
+```
+For each question it pairs the baseline answer (always the strong model) with the routed one and grades both as adequate or not, using the best grader available for that answer: a human label, else an exact match against a numeric reference (GSM8K style), else the judge. The report says how many
+answers each grader decided. Only questions where routing really chose a different model are compared (for the others the two answers differ by sampling noise alone). It prints the adequacy of each arm with Wilson intervals, the paired change with a Newcombe interval (unlike a bootstrap it does not shrink to a point when the two arms never disagree: 19 agreeing pairs still allow about +-17 points) and a sign test, the regressions
+by item id, the cost on those items, and, per routed model and class, the measured adequacy next to the Phase 9 prior ("prior looks too optimistic", "too pessimistic", "consistent" or "too few graded answers"). Multi-turn and system-prompt items cannot be graded out of context and are reported as
+ungraded, never assumed adequate. It changes no prior: it only reports.
+
+**Regression checks** (`eval/regress.py`, and golden tests):
+```powershell
+python -m eval.regress run        # replay the mock benchmark with the committed settings (Redis + the embedding model needed), then compare
+python -m eval.regress check      # compare eval/reports/regress_run/summary.json with the committed baseline
+python -m eval.regress update     # record a reviewed run as the new baseline
+```
+The mock benchmark is deterministic (fixed workload, seed and threshold), so unchanged behaviour reproduces the committed numbers (`eval/reports/threshold_0.96/summary.json`) and any difference is a behaviour change. `check` exits 1 if a run had failed requests or a wrong *exact* cache hit, or if one of 13 metrics
+got worse than the baseline by more than its tolerance (2 points for cost saved and hit rates, 3 for hard-question recall and ML accuracy, **none** for false semantic hits and for must-miss questions served from the cache); it says `improved` when one got better, and exits 2 ("not comparable") for a run with another
+workload, seed, threshold or provider instead of calling it a pass. **Replayed on the final Phase 11 code it reproduces the committed baseline exactly (all 13 metrics +0.0%, no field differs except dates, commit and latency)**, so Phases 8-11 did not change mock cache or routing behaviour.
+The mock provider has no answer quality, so this catches cache, routing and reliability regressions only. The golden tests (`tests/unit/test_regress.py`) pin the judge prompt, the rules classifier's accuracy floors on the 211 labelled queries, and the lexical cache guards on the adversarial pairs (every pair that
+differs in a number or in negation stays blocked; no real paraphrase is blocked).
+
+**What this does not do (read before relying on it):**
+- **No human labels exist yet**, so the judge is unvalidated and its agreement with people is unknown. A usable validation needs 30+ reviewed items with at least 10 of each kind, ideally rated by two people.
+- **Judge bias and quota.** A judge may favour its own model family: prefer a judge from a different provider than the routed models (the example judges Groq-routed answers with a Gemini model, which is the right direction for that pair), and note that a judge on the *same* provider spends the quota that serves your users.
+- **Judged text leaves your process** (see Privacy above), and the sensitive-text filter is a heuristic that will miss things.
+- **The token budget is per process and forgotten on restart**, and queued samples are lost when the gateway stops.
+- **Only some traffic is judged** (single plain user messages, complete answers, non-sensitive text), so the numbers may not describe system-prompted, multi-turn, tool-calling or sensitive traffic. Explicit-model requests are measured but do not feed the router.
+- **Quality numbers are gateway-wide**, not per team, and a 5% sample of a small deployment rests on few answers: read the counts and intervals, not the point values.
+- The cache audit judges the new question against the cached answer; a wrong hit that the judge also finds acceptable is invisible to it.
+- The regression check covers mock behaviour; it cannot see a drop in real answer quality.
+
+**Verified** (Docker stack and real providers, 2026-12-03; free tiers only, the judge spent about 4,100 tokens in the live check and about 80,000 in the offline runs below):
+- *Live sampling*, Gemini judge, 100% sampling, Groq-routed answers: 10 routed answers were judged (8 easy on `gpt-oss-20b`, 2 hard on `gpt-oss-120b`; all adequate) and the routing engine's easy estimate for `gpt-oss-20b` moved from the prior 0.92 to 0.956,
+  exactly what the blend formula gives. A system prompt, a multi-turn chat and a question containing an email address were skipped without a judge call, and an answer cut off by `max_tokens` was not judged.
+- *Cache audit*, with `SEMANTIC_THRESHOLD` lowered to 0.85 for the check: a true paraphrase (similarity 0.957) was judged adequate, and a real false hit ("How many days are in a non-leap year?" answered with the cached leap-year answer, similarity 0.940)
+  was judged **inadequate**, so the audit does catch wrong hits. Two audited hits are an existence proof, not a precision estimate.
+- The app logs held no prompt, answer or key text; all 11 new dashboard panels evaluated in the real Prometheus with live data; the stack, the test team's data and the router's saved statistics were restored afterwards.
+- *Calibration* of the Gemini judge on the 12 assistant-written rows: all 12 scored; correctness mean absolute error 0.0 (it caught the wrong answers), relevance 0.33, completeness 0.5, instruction following 0.75. This only shows the judge is not blind: those labels are not human and the rows are easy.
+- *Routing quality* on a local real trial (40 questions, `gpt-oss-120b` baseline vs the `router_only` run, which sent 21 questions to another model, mostly `gemini-3.5-flash-lite`; the raw data is git-ignored): 19 pairs could be graded (exact match for numeric references, otherwise the judge).
+  Judged by Gemini both arms were 19/19 adequate; judged by `gpt-oss-120b`, a judge from the other family, the baseline stayed 19/19 and the routed arm fell to 18/19 (one Gemini answer marked inadequate). Either way the interval on the change is about -25 to +17 points, so a real loss cannot be excluded,
+  and the two judges disagreeing on one answer is the self-preference risk in miniature. **Cost went the wrong way: those 21 questions cost 0.022 USD on the baseline and 0.038 USD routed (72% more)**, because the "cheap" Gemini model's listed output price is above `gpt-oss-120b`'s. Nothing was saved there whatever happened to quality.
+- Running this on real data exposed two reporting flaws, both fixed and tested: a bootstrap interval that printed "+0% to +0%" for agreeing pairs (now Newcombe's interval) and a negative saving printed as "saved".
+
+**Not verified:** Grafana's panels were not looked at (the Grafana admin login in this environment does not work), only evaluated as queries; the stream sampler was tested with fakes, not a real provider; no human has used the review page on real labels; several gateway instances, high sampling rates and a full day of budget use were not tried.
+
 ## Tests
 
 Cache tests need Redis Stack: `docker compose up -d redis` (they skip automatically if it is unreachable).
@@ -459,9 +578,13 @@ python -m pytest
 ```
 No real API calls are made (httpx `MockTransport` + the mock provider).
 
-The suite has 576 tests. Phase 10 added 167: unit tests for keys, secrets and redaction, the audit chain, the security config, client-address handling and the deployment files (`tests/unit/test_security_*.py`);
+The suite has 734 tests. Phase 10 added 167: unit tests for keys, secrets and redaction, the audit chain, the security config, client-address handling and the deployment files (`tests/unit/test_security_*.py`);
 API tests for every endpoint and role with an in-memory key store (`test_auth_api.py`, `test_security_audit_api.py`, no Redis needed); `test_auth_redis.py` against real Redis (keys surviving a restart,
-cache and limit isolation between teams, audit streams, the audit file's chain check through the CLI); and two more checks in `tests/e2e/`. In the last full run, on the final code, 574 passed, 1 was skipped and 1 failed. `tests/e2e/` checks a *running* stack and
+cache and limit isolation between teams, audit streams, the audit file's chain check through the CLI); and two more checks in `tests/e2e/`. Phase 11 added 158: the statistics helpers (`test_quality_stats.py`); the judge's prompt layout, strict parsing, injection fencing, verdict cache, budget and retries (`test_quality_judge.py`);
+the live sampler: what is and is not sampled, the sensitive-text filter, queue and budget limits, failure isolation and the cache-audit bands (`test_quality_service.py`); the review queue, page and report (`test_human_review.py`);
+the routing-quality analysis (`test_routing_quality.py`); the regression checker with its golden tests (`test_regress.py`); the API, including streams and a cache audit against real Redis (`tests/integration/test_quality_api.py`);
+and the dashboard row (`test_monitoring_config.py`). Deliberately breaking each of the sampler's safety properties (the sensitive-text skip, the team filter, the 1/0 feed to the router, the audit band tally, failure isolation, no error text in logs,
+queue-full counting, the truncation notice, the stream completeness conditions) made at least one test fail. In the last full run, on the final code with the rebuilt Docker stack up (about 130 s), 732 passed, 1 was skipped and 1 failed. `tests/e2e/` checks a *running* stack and
 skips when it is down; with `AUTH_MODE=required` pass `GATEWAY_API_KEY` (a member key) and, if set, `METRICS_TOKEN`. The skipped test only runs against such a stack. The failure is
 `test_grafana_datasource_and_dashboard_are_provisioned`, which logs in to Grafana as `admin` with `$GRAFANA_ADMIN_PASSWORD` (default `admin`) and fails when the Grafana volume holds a different admin password, as it does
 on the author's machine: it says nothing about the gateway.
@@ -469,3 +592,4 @@ on the author's machine: it says nothing about the gateway.
 ## Current limitations
 
 Message content must be text (no images/audio); one choice per request; cached answers are never streamed. Security is **off by default** and, once on, has the limits listed under *What this does not do* in the Security section (no TLS, static bearer keys, in-memory lockout, unauthenticated Redis). The limits and breaker state are per-Redis / per-process respectively (breaker state is in-memory, so each gateway process has its own).
+Answer quality is measured only if you switch the judge on, and a judge's scores are a language model's opinion, not ground truth (there are no human labels yet; see the limits in the Phase 11 section).

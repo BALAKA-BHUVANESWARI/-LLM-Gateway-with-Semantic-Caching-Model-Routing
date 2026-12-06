@@ -1,0 +1,29 @@
+# Live answer-quality measurement (Phase 11). OFF by default.
+#
+# When on, a small share of real traffic is judged by an LLM in the background (it never delays a request):
+#   * routed answers      -> measured adequacy per (model, complexity); with feed_router it moves the routing engine's quality estimates
+#   * semantic cache hits -> "is the cached answer correct and relevant for the NEW question?" -> the cache's precision per similarity band
+#
+# READ THIS BEFORE TURNING IT ON
+#   * The judge call sends the user's question and the answer to the judge model's PROVIDER. Text that looks sensitive (emails, long numbers,
+#     keys, the word "password"...) is skipped; everything else is sent. Use `teams` to restrict judging to teams that agreed to it.
+#   * Judging spends tokens on the judge provider's quota (free tiers cap tokens per day). max_judge_tokens_per_day is a rolling 24 h cap, and
+#     calls are spaced min_interval_s apart. Prefer a judge on a DIFFERENT provider than the routed models: it leaves their quota to users
+#     and avoids a model grading its own family's answers.
+#   * A judge is an opinion, not ground truth. Measure its agreement with human labels first (python -m eval.human_review).
+#   * Quality measurements are gateway-wide. If tenants are not trusted, keep `teams` to trusted ones or set feed_router: false, so one
+#     tenant's traffic cannot steer routing for everybody.
+#
+# Environment overrides: QUALITY_ENABLED, QUALITY_JUDGE_MODEL, QUALITY_SAMPLE_RATE, QUALITY_CACHE_AUDIT_RATE,
+#                        QUALITY_MAX_JUDGE_TOKENS_PER_DAY (a number, or "unlimited"), QUALITY_TEAMS (comma separated)
+enabled: false
+judge_model: null              # a model from config/pricing.yaml whose provider has an API key, e.g. gemini-3.5-flash-lite
+sample_rate: 0.0               # 0..1: share of eligible (single-turn, complete, non-sensitive) routed answers that are judged
+cache_audit_rate: 0.0          # 0..1: share of semantic cache hits that are audited (hits are rarer than answers, so this is a separate knob)
+teams: []                      # empty = every team
+feed_router: true
+adequate_at: 4.0               # an answer is adequate when correctness AND relevance are both >= this (1-5 scale)
+max_judge_tokens_per_day: 50000    # rolling 24 h; null = unlimited
+min_interval_s: 2.0
+max_queue: 50                  # waiting jobs; when full, new samples are dropped (counted, never blocking)
+max_chars: 4000                # question / answer text shown to the judge, each

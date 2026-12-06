@@ -31,6 +31,7 @@ from ..providers.base import Completion, StreamChunk, estimate_tokens
 from ..routing.router import AUTO_ALIASES, ModelRouter, RoutingDecision
 from ..schemas.chat import ChatCompletionRequest, ChatCompletionResponse, Choice, ResponseMessage, ToolCall, Usage
 from ..routing.persistence import StatsPersistence
+from ..quality.service import HOLD_CHARS, QualityService
 from .cost import Cost, calculate_cost
 from .limits import BudgetStatus, LimitService, RateInfo, estimate_worst_case_usd
 from .reliability import Reliability
@@ -113,7 +114,7 @@ class GatewayService:
         self, settings: Settings, pricing: Pricing, providers: dict[str, LLMProvider],
         cache: CacheService | None = None, router: ModelRouter | None = None,
         reliability: Reliability | None = None, limits: LimitService | None = None,
-        stats_persistence: StatsPersistence | None = None,
+        stats_persistence: StatsPersistence | None = None, quality: QualityService | None = None,
     ) -> None:
         self.settings = settings
         self.pricing = pricing
@@ -123,10 +124,48 @@ class GatewayService:
         self.reliability = reliability or Reliability(settings.reliability)
         self.limits = limits
         self.stats_persistence = stats_persistence
+        self.quality = quality
 
     async def _persist_stats(self) -> None:
         if self.stats_persistence is not None and self.router is not None:
             await self.stats_persistence.maybe_save(self.router.stats)
+
+    def _sample_response(self, request, completion: Completion, model: str, complexity: str, team_id: str) -> None:
+        """Offer a finished answer to the quality sampler (a no-op unless sampling is on). Never raises, never waits."""
+        if self.quality is None or completion.finish_reason != "stop" or completion.tool_calls:
+            return
+        try:
+            self.quality.offer_response(request, completion.content, model=model, complexity=complexity, team=team_id)
+        except Exception as exc:
+            log.warning("quality_offer_failed", extra={"fields": {"error": type(exc).__name__}})
+
+    def _sample_hit(self, request, lookup: Lookup, team_id: str) -> None:
+        """Offer a semantic cache hit to the quality sampler, which will judge the cached answer against THIS question."""
+        if self.quality is None or lookup.kind != "semantic" or lookup.entry is None:
+            return
+        try:
+            self.quality.offer_cache_hit(request, lookup.entry.content, similarity=lookup.similarity, team=team_id)
+        except Exception as exc:
+            log.warning("quality_offer_failed", extra={"fields": {"error": type(exc).__name__}})
+
+    def _wants_sample(self, request, team_id: str) -> bool:
+        """For streams: decide up front whether this answer will be judged, so only those keep a copy of the text. Never raises."""
+        if self.quality is None:
+            return False
+        try:
+            return self.quality.wants_response(request, team_id)
+        except Exception as exc:
+            log.warning("quality_offer_failed", extra={"fields": {"error": type(exc).__name__}})
+            return False
+
+    def _sample_stream(self, request, text: str, model: str, complexity: str, team_id: str) -> None:
+        """Offer a completed streamed answer (the sampling decision was already made by _wants_sample). Never raises."""
+        if self.quality is None:
+            return
+        try:
+            self.quality.offer_response(request, text, model=model, complexity=complexity, team=team_id, chosen=True)
+        except Exception as exc:
+            log.warning("quality_offer_failed", extra={"fields": {"error": type(exc).__name__}})
 
     def _explicit_model(self, request: ChatCompletionRequest, override: str | None) -> tuple[str, str] | None:
         """(model, source) when the client chose a model; None when routing should decide."""
@@ -179,6 +218,7 @@ class GatewayService:
                 if lookup.entry is not None:
                     result = self._serve_hit(lookup, team_id)    # free: no token/budget/provider involved
                     result.rate = rate
+                    self._sample_hit(request, lookup, team_id)
                     return result
                 metrics.CACHE_RESULTS.labels("miss").inc()
 
@@ -240,6 +280,7 @@ class GatewayService:
                         total_tokens=completion.prompt_tokens + completion.completion_tokens),
         )
         await self._persist_stats()
+        self._sample_response(request, completion, model, decision.complexity, team_id)
         return GatewayResult(response, info.provider, model, cost, latency_ms, routing=decision.label,
                              rate=rate, budget=budget, fallback_from=fallback_from, attempts=attempts, policy=decision.policy)
 
@@ -419,6 +460,8 @@ class StreamFinisher:
         self.gw, self.request, self.team, self.s = gw, request, team_id, session
         self.token_ticket, self.budget_ticket, self.est_in, self.first_ms = token_ticket, budget_ticket, est_in, first_ms
         self.started = time.perf_counter()
+        self.keep = gw._wants_sample(request, team_id)       # judged? then keep a copy of the streamed text (and only then)
+        self.text: list[str] = []
 
     async def events(self):
         gw, s = self.gw, self.s
@@ -429,6 +472,8 @@ class StreamFinisher:
             while True:
                 n_chunks += 1
                 text_len += len(chunk.content)
+                if self.keep and text_len <= HOLD_CHARS:
+                    self.text.append(chunk.content)
                 if chunk.usage:
                     usage = chunk.usage
                 finish = chunk.finish_reason or finish
@@ -468,6 +513,8 @@ class StreamFinisher:
                 gw._record_failure(s.model, s.complexity, err)
             metrics.record_model_stats(s.model, gw.router.stats)
         await gw._persist_stats()
+        if status == "success" and self.keep and finish == "stop" and text_len <= HOLD_CHARS:     # complete, not cut, not failed
+            gw._sample_stream(self.request, "".join(self.text), s.model, s.complexity, self.team)
         metrics.LLM_LATENCY.labels(info.provider, s.model).observe(latency_ms / 1000)
         metrics.TOKENS.labels(s.model, "input").inc(prompt)
         metrics.TOKENS.labels(s.model, "output").inc(out)

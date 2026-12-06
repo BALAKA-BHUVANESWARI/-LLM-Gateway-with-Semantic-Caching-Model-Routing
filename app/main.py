@@ -30,7 +30,9 @@ from .routing.router import ModelRouter
 from .routing.stats import StatsRegistry
 from .errors import GatewayError
 from .providers import LLMProvider, build_providers
-from .routes import audit as audit_routes, chat, keys, routing, system
+from .quality.config import load_quality
+from .quality.service import build_quality
+from .routes import audit as audit_routes, chat, keys, quality as quality_routes, routing, system
 from .security.audit import AuditLog
 from .security.deps import classify_refusal
 from .security.keys import KeyStore
@@ -76,6 +78,7 @@ def create_app(
 
     router: ModelRouter | None = None            # assigned below; the lifespan reads them when the app starts
     stats_persistence: StatsPersistence | None = None
+    quality = None                               # the live quality sampler (off unless config/quality.yaml enables it)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
@@ -89,7 +92,11 @@ def create_app(
                     "cache_unavailable_at_startup", extra={"fields": {"error": type(exc).__name__}})
         if stats_persistence is not None and router is not None:
             await stats_persistence.load(router.stats)    # resume the routing engine's history
+        if quality is not None:
+            await quality.start()
         yield
+        if quality is not None:
+            await quality.stop()                          # before the providers close: the judge uses them
         if stats_persistence is not None and router is not None:
             await stats_persistence.maybe_save(router.stats, force=True)
             await stats_persistence.aclose()
@@ -127,12 +134,16 @@ def create_app(
             stats_persistence = StatsPersistence(
                 aioredis.from_url(settings.cache.redis_url, socket_connect_timeout=1, socket_timeout=2),
                 f"{settings.cache.prefix}-routing:stats", settings.routing_stats_flush_s)
-    app.state.gateway = GatewayService(settings, pricing, providers, cache, router, reliability, limits, stats_persistence)
+    quality = build_quality(load_quality(settings.quality_config, env), pricing, providers, router.stats if router else None)
+    app.state.gateway = GatewayService(settings, pricing, providers, cache, router, reliability, limits, stats_persistence, quality)
+    if quality is not None:
+        quality.after_observe = app.state.gateway._persist_stats      # measured quality survives restarts with the rest of the routing history
     app.include_router(chat.router)
     app.include_router(system.router)
     app.include_router(routing.router)
     app.include_router(keys.router)
     app.include_router(audit_routes.router)
+    app.include_router(quality_routes.router)
     app.add_middleware(SecurityMiddleware, security=security)   # inside the metrics middleware below, so refusals are counted too
 
     _ui = Path(__file__).parent / "static" / "index.html"

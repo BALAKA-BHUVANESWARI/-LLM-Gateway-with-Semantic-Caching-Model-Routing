@@ -36,6 +36,11 @@ class Eligibility:
     reason: str  # "ok" or why caching is skipped / limited
 
 
+def looks_sensitive(text: str) -> bool:
+    """Emails, phone numbers, keys, 'password'... : text that must not be cached or sent to a third party (e.g. the judge)."""
+    return bool(_SENSITIVE.search(text))
+
+
 def check_eligibility(request: ChatCompletionRequest, cfg: CacheSettings) -> Eligibility:
     """Conservative: when unsure, do not cache. Streaming and anything involving tools are never cached: a
     cached answer cannot replay a stream's chunking, and a tool call is an action request whose result
@@ -47,7 +52,7 @@ def check_eligibility(request: ChatCompletionRequest, cfg: CacheSettings) -> Eli
     if request.temperature is None or request.temperature > cfg.max_temperature:
         return Eligibility(False, False, "temperature_not_low")
     text = "\n".join(m.content for m in request.messages)
-    if _SENSITIVE.search(text):
+    if looks_sensitive(text):
         return Eligibility(False, False, "sensitive")
     if _TIME_SENSITIVE.search(text):
         return Eligibility(False, False, "time_sensitive")
