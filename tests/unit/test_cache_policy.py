@@ -94,3 +94,15 @@ def test_guard_distinguishes_numbers_negation_and_code():
     assert g("Is it safe?") != g("Is it not safe?")
     assert g("fix ```a=1```") != g("fix ```a=2```")
     assert g("Explain lists") == g("Explain   lists please".replace(" please", ""))
+
+
+def test_a_hyphenated_non_counts_as_negation():
+    """Found by the cache audit: 'non-leap year' was served the 'leap year' answer (cosine 0.94), because 'non-' is not a separate word."""
+    g = guard_signature
+    assert g("How many days are in a non-leap year?") != g("How many days are in a leap year?")
+    assert g("Which Non-fiction books should I read?") != g("Which fiction books should I read?")
+    assert g("What is a non" + chr(0x2011) + "profit?") != g("What is a profit?")         # U+2011, a non-breaking hyphen, as pasted from formatted text
+    assert g("What is a non" + chr(0x2010) + "profit?") != g("What is a profit?")         # U+2010, the Unicode hyphen
+    assert g("Is a non-leap year shorter?") == g("Is a non-leap year longer?")            # both negated: the guard does not block this pair
+    for text in ("What is a nonce in a block?", "Why is nonsense funny?", "Which none-of-the-above answer is best?", "What is non?"):
+        assert g(text) == g("Plain question"), text                                       # 'non' inside a word, or alone, is not a prefix

@@ -5,7 +5,7 @@
     "provider": "mock",
     "items": 367,
     "seed": 7,
-    "workload_sha": "6e8b57fb4e4b43a105bb9a0017c7dd376e1ca666c80e2ce8ef887bac1c7c68cb",
+    "workload_sha": "285ffd1dd525a7bd07b980596af2cadebb948301f82b07c24d59a9256257a900",
     "threshold": 0.92,
     "pricing_snapshot": "2026-12-01",
     "mock_latency_ms": {

@@ -1,6 +1,6 @@
 # Evaluation report
 
-Generated 2026-12-01 at commit `9731abf`. Provider mode: **mock**. Workload: 367 requests, seed 7, sha256 `6e8b57fb4e4b`. Semantic threshold **0.96**. Pricing snapshot 2026-12-01 (unverified list prices).
+Generated 2026-12-01 at commit `9731abf`. Provider mode: **mock**. Workload: 367 requests, seed 7, sha256 `285ffd1dd525`. Semantic threshold **0.96**. Pricing snapshot 2026-12-01 (unverified list prices).
 
 > **Simulated run.** The mock provider generated every answer. Costs are *simulated* (token counts estimated at ~4 chars/token, priced with the pricing.yaml mock rows) and provider latency is a *configured assumption* (mock-cheap=50 ms, mock-strong=150 ms), not a measurement. What IS measured for real: cache hit / false-hit behaviour (real MiniLM embeddings, real Redis vector search, real guards), routing decisions, and gateway/cache overhead. Quality and real-provider cost/latency are unavailable in this run.
 

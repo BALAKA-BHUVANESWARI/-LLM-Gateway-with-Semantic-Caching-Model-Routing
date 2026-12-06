@@ -12,7 +12,7 @@
     "similar": 40,
     "near_miss": 30
   },
-  "workload_sha256": "6e8b57fb4e4b43a105bb9a0017c7dd376e1ca666c80e2ce8ef887bac1c7c68cb",
+  "workload_sha256": "285ffd1dd525a7bd07b980596af2cadebb948301f82b07c24d59a9256257a900",
   "sources": {
     "qqp": {
       "repo": "nyu-mll/glue",

@@ -111,7 +111,9 @@ def last_user_message(request: ChatCompletionRequest) -> str:
 
 # ---- semantic guards -----------------------------------------------------------------
 _NUMBERS = re.compile(r"\d+(?:\.\d+)?")
-_NEGATION = re.compile(r"\b(not|no|never|without|cannot|except|neither|nor)\b|n't\b", re.I)
+# 'non-' (non-leap, non-fiction) is a negation too, but a hyphenated one: the whole-word alternatives in the pattern never see it. The cache audit found
+# 'How many days are in a non-leap year?' being answered from the leap-year entry (cosine 0.94).
+_NEGATION = re.compile(r"\b(not|no|never|without|cannot|except|neither|nor)\b|n't\b|\bnon[-\u2010\u2011]\w", re.I)
 _CODE = re.compile(r"```.*?```", re.S)
 
 

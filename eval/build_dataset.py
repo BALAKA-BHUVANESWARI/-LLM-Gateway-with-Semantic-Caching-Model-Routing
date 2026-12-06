@@ -136,28 +136,39 @@ def build_workload(qqp: list[dict], gsm: list[dict], mbpp: list[dict], adversari
 
 
 # ---------------------------------------------------------------------------------------------
-def _download(repo: str, filename: str) -> tuple[list[dict], str]:
+def _download(repo: str, filename: str, revision: str | None = None) -> tuple[list[dict], str]:
+    """The rows of one file and the dataset revision they came from. With `revision` that exact commit is fetched; without it the
+    newest one is, which is what you want when refreshing the data and not when you want to rebuild the same workload."""
     import pyarrow.parquet as pq
     from huggingface_hub import HfApi, hf_hub_download
 
-    path = hf_hub_download(repo_id=repo, filename=filename, repo_type="dataset", cache_dir=RAW_DIR)
-    revision = HfApi().dataset_info(repo).sha
-    return pq.read_table(path).to_pylist(), revision
+    path = hf_hub_download(repo_id=repo, filename=filename, repo_type="dataset", cache_dir=RAW_DIR, revision=revision)
+    return pq.read_table(path).to_pylist(), revision or HfApi().dataset_info(repo).sha
 
 
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--seed", type=int, default=7)
     ap.add_argument("--out", type=Path, default=DATA_DIR / "workload.jsonl")
+    ap.add_argument("--pinned", action="store_true",
+                    help="download the dataset revisions recorded in the manifest, so the workload is rebuilt exactly (used by CI)")
     a = ap.parse_args()
 
-    qqp, rev_qqp = _download("nyu-mll/glue", "qqp/validation-00000-of-00001.parquet")
-    gsm, rev_gsm = _download("openai/gsm8k", "main/test-00000-of-00001.parquet")
-    mbpp, rev_mbpp = _download("google-research-datasets/mbpp", "full/test-00000-of-00001.parquet")
+    pins = json.loads((DATA_DIR / "manifest.json").read_text(encoding="utf-8"))["sources"] if a.pinned else {}
+
+    def pin(name: str) -> str | None:
+        return pins[name]["revision"] if a.pinned else None
+
+    qqp, rev_qqp = _download("nyu-mll/glue", "qqp/validation-00000-of-00001.parquet", pin("qqp"))
+    gsm, rev_gsm = _download("openai/gsm8k", "main/test-00000-of-00001.parquet", pin("gsm8k"))
+    mbpp, rev_mbpp = _download("google-research-datasets/mbpp", "full/test-00000-of-00001.parquet", pin("mbpp"))
     adversarial = [json.loads(line) for line in ADVERSARIAL.read_text(encoding="utf-8").splitlines() if line.strip()]
 
     items = build_workload(qqp, gsm, mbpp, adversarial, seed=a.seed)
-    a.out.write_text("\n".join(json.dumps(i) for i in items) + "\n", encoding="utf-8")
+    # Written as bytes with LF endings: write_text() would turn them into CRLF on Windows, and the hash recorded below (which the baseline
+    # and CI compare against) would then differ between a Windows and a Linux build of the very same workload.
+    text = "\n".join(json.dumps(i) for i in items) + "\n"
+    a.out.write_bytes(text.encode("utf-8"))
 
     kinds: dict[str, int] = {}
     for i in items:
