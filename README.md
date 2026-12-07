@@ -632,6 +632,28 @@ differs in a number or in negation stays blocked; no real paraphrase is blocked)
 
 **Not verified:** Grafana's panels were not looked at (the Grafana admin login in this environment does not work), only evaluated as queries; the stream sampler was tested with fakes, not a real provider; no human has used the review page on real labels; several gateway instances, high sampling rates and a full day of budget use were not tried.
 
+## Load test
+
+`scripts/load_test.py` is a closed-loop load generator: N clients, each sends its next request when the last one is answered. The workload mixes unique questions (misses), exact repeats and paraphrases (`--repeat`, `--paraphrase`, `--hard`); anything but a 200 with a chat completion is counted as a failure and listed by status. Run it against a **throwaway** gateway, never your everyday stack: it fills the cache and the metrics, and with real keys loaded it makes real provider calls (my first attempt did exactly that: the keys in `.env` were picked up, 1,143 of 2,000 requests came back 429 from the free-tier limits, and those numbers were thrown away). Blank the keys, give the instance its own cache prefix and keep it on Redis database 0 (RediSearch indexes cannot live in another database, so a test instance there fails every semantic lookup):
+
+```powershell
+$env:GROQ_API_KEY=""; $env:GEMINI_API_KEY=""; $env:OPENAI_API_KEY=""; $env:CACHE_PREFIX="loadtest"; $env:LIMITS_ENABLED="false"; $env:MOCK_LATENCY_MS="50"
+python -m uvicorn app.main:create_app --factory --port 8099
+python scripts/load_test.py --url http://127.0.0.1:8099 --concurrency 16 --requests 2000
+```
+
+Check that `x-model-used` starts with `mock-` before trusting a run. Afterwards drop the `loadtest:idx` index and the `loadtest:*` keys; do not `FLUSHDB`.
+
+*Measured once, on the author's Windows machine (CPU only, one uvicorn worker, mock provider with 50 ms simulated latency, limits off, MiniLM embedder, 20% repeats / 10% paraphrases / 20% unique hard / 50% unique easy, seeds 31 to 33; the cache state differs between runs, so the hit shares do):*
+
+| clients | requests | requests per second | hits | median / 95th percentile, all | median / 95th percentile, misses (unique) | failures |
+|---|---|---|---|---|---|---|
+| 1 | 200 | 14.5 | 58 | 89 / 105 ms | 92 / 102 ms | 0 |
+| 16 | 2,000 | 64.8 | 661 | 316 / 388 ms | 330 / 396 ms | 0 |
+| 64 | 2,000 | 82.1 | 1,188 | 516 / 1,385 ms | 539 / 1,390 ms | 0 |
+
+What it says: a miss costs about 90 ms with one client, 50 ms of which is the simulated provider, so about 40 ms is the gateway (embedding the question, the cache lookup, routing, the write); a hit is about 7 ms. Throughput stops growing between 16 and 64 clients (about 65 to 80 requests per second on this machine) while latency keeps growing: the gateway, not the provider, is the limit at that point. I did **not** profile where the time goes (the embedding on the CPU is the likely cause, not verified), did not run more than one worker or container, did not test streaming, auth, real providers or longer than a few minutes. The numbers describe this machine and this mock, not production capacity.
+
 ## Tests
 
 Cache tests need Redis Stack: `docker compose up -d redis` (they skip automatically if it is unreachable).
@@ -641,13 +663,13 @@ python -m pytest
 ```
 No real API calls are made (httpx `MockTransport` + the mock provider).
 
-The suite has 853 tests. Phase 10 added 167: unit tests for keys, secrets and redaction, the audit chain, the security config, client-address handling and the deployment files (`tests/unit/test_security_*.py`);
+The suite has 861 tests. Phase 10 added 167: unit tests for keys, secrets and redaction, the audit chain, the security config, client-address handling and the deployment files (`tests/unit/test_security_*.py`);
 API tests for every endpoint and role with an in-memory key store (`test_auth_api.py`, `test_security_audit_api.py`, no Redis needed); `test_auth_redis.py` against real Redis (keys surviving a restart,
 cache and limit isolation between teams, audit streams, the audit file's chain check through the CLI); and two more checks in `tests/e2e/`. Phase 11 added 158: the statistics helpers (`test_quality_stats.py`); the judge's prompt layout, strict parsing, injection fencing, verdict cache, budget and retries (`test_quality_judge.py`);
 the live sampler: what is and is not sampled, the sensitive-text filter, queue and budget limits, failure isolation and the cache-audit bands (`test_quality_service.py`); the review queue, page and report (`test_human_review.py`);
 the routing-quality analysis (`test_routing_quality.py`); the regression checker with its golden tests (`test_regress.py`); the API, including streams and a cache audit against real Redis (`tests/integration/test_quality_api.py`);
 and the dashboard row (`test_monitoring_config.py`). Deliberately breaking each of the sampler's safety properties (the sensitive-text skip, the team filter, the 1/0 feed to the router, the audit band tally, failure isolation, no error text in logs,
-queue-full counting, the truncation notice, the stream completeness conditions) made at least one test fail. A later hardening round added 14 tests (`test_ci_config.py`: the workflow and the workload hash; the hyphenated `non-` guard in `test_cache_policy.py` and `tests/integration/test_cache.py`); putting the platform line endings back into the workload writer and removing the `non-` rule each made a test fail. In the last full run, with the Docker stack up (about 100 s), 851 passed, 1 was skipped and 1 failed. `tests/e2e/` checks a *running* stack and
+queue-full counting, the truncation notice, the stream completeness conditions) made at least one test fail. A later hardening round added 14 tests (`test_ci_config.py`: the workflow and the workload hash; the hyphenated `non-` guard in `test_cache_policy.py` and `tests/integration/test_cache.py`); putting the platform line endings back into the workload writer and removing the `non-` rule each made a test fail. In the last full run, with the Docker stack up (about 100 s), 859 passed, 1 was skipped and 1 failed. `tests/e2e/` checks a *running* stack and
 skips when it is down; with `AUTH_MODE=required` pass `GATEWAY_API_KEY` (a member key) and, if set, `METRICS_TOKEN`. The skipped test only runs against such a stack. The failure is
 `test_grafana_datasource_and_dashboard_are_provisioned`, which logs in to Grafana as `admin` with `$GRAFANA_ADMIN_PASSWORD` (default `admin`) and fails when the Grafana volume holds a different admin password, as it does
 on the author's machine: it says nothing about the gateway.
