@@ -2,6 +2,7 @@
 treated as a cache miss, never as a failed client request."""
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import time
@@ -245,4 +246,6 @@ class CacheService:
     async def aclose(self) -> None:
         if self.verifier is not None and hasattr(self.verifier, "close"):
             self.verifier.close()
+        if hasattr(self.embedder, "close"):
+            await asyncio.to_thread(self.embedder.close)       # lets the encoder thread finish its batch and stop
         await self.redis.aclose()

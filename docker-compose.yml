@@ -26,6 +26,9 @@ services:
       REDIS_URL: redis://redis:6379
       CACHE_ENABLED: ${CACHE_ENABLED:-true}
       SEMANTIC_THRESHOLD: ${SEMANTIC_THRESHOLD:-0.96}
+      EMBEDDING_THREADS: ${EMBEDDING_THREADS:-1}                  # torch threads for the embedder (README: Load test); 0 = torch's own default
+      EMBEDDING_MAX_BATCH: ${EMBEDDING_MAX_BATCH:-32}
+      GC_FREEZE: ${GC_FREEZE:-true}                              # after startup, keep the model-loading heap out of the garbage collector (no 450 ms pauses)
       CACHE_VERIFIER_ENABLED: ${CACHE_VERIFIER_ENABLED:-false}   # second check of semantic hits; downloads a ~330 MB model on first start (README: Verifying semantic hits)
       CACHE_VERIFIER_THRESHOLD: ${CACHE_VERIFIER_THRESHOLD:-0.5}
       CACHE_VERIFIER_TIMEOUT_MS: ${CACHE_VERIFIER_TIMEOUT_MS:-400}

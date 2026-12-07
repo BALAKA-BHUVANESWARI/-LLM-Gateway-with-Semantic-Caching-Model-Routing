@@ -43,6 +43,9 @@ class CacheSettings(BaseModel):
     semantic_threshold: float = Field(default=0.96, ge=0, le=1)  # raised from 0.92 after Phase 4 false-hit measurements
     max_temperature: float = 0.3  # requests above this (or without temperature) are not cached
     embedding_model: str = "sentence-transformers/all-MiniLM-L6-v2"
+    # The embedder encodes on ONE thread and encodes together the questions that arrive while it is busy (app/cache/embeddings.py).
+    embedding_threads: int = Field(default=1, ge=0)    # torch intra-op threads for the whole process; 0 = torch's own default
+    embedding_max_batch: int = Field(default=32, ge=1)    # most questions encoded in one call
     # Second check of semantic hits, off by default (app/cache/verifier.py). A cross-encoder reads the new and the cached question together;
     # the hit is served only if it says "same question" with at least `verifier_threshold`.
     verifier_enabled: bool = False
@@ -141,6 +144,7 @@ class Settings(BaseModel):
     limits_config: Path = Path("config/limits.yaml")
     reliability: ReliabilitySettings = ReliabilitySettings()
     debug_headers: bool = False  # EVAL_DEBUG_HEADERS: expose X-Cache-Source-Id (evaluation only)
+    gc_freeze: bool = True       # GC_FREEZE: once the ML models are loaded, move the startup heap out of the garbage collector's reach
     routing_config: Path = Path("config/routing.yaml")
     routing_stats_persist: bool = False      # ROUTING_STATS_PERSIST: keep routing statistics in Redis across restarts
     routing_stats_flush_s: float = 10.0      # at most one Redis write per this many seconds
@@ -165,6 +169,7 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
     )
     s.routing_enabled = env.get("ROUTING_ENABLED", "true").lower() in ("1", "true", "yes")
     s.debug_headers = env.get("EVAL_DEBUG_HEADERS", "false").lower() in ("1", "true", "yes")
+    s.gc_freeze = env.get("GC_FREEZE", "true").lower() in ("1", "true", "yes")
     s.limits_enabled = env.get("LIMITS_ENABLED", "true").lower() in ("1", "true", "yes")
     s.eval_summary = Path(env.get("EVAL_SUMMARY_PATH", s.eval_summary))
     s.limits_config = Path(env.get("LIMITS_CONFIG", s.limits_config))
@@ -193,6 +198,8 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
     c.semantic_threshold = float(env.get("SEMANTIC_THRESHOLD", c.semantic_threshold))
     c.max_temperature = float(env.get("CACHE_MAX_TEMPERATURE", c.max_temperature))
     c.embedding_model = env.get("EMBEDDING_MODEL", c.embedding_model)
+    c.embedding_threads = int(env.get("EMBEDDING_THREADS", c.embedding_threads))
+    c.embedding_max_batch = int(env.get("EMBEDDING_MAX_BATCH", c.embedding_max_batch))
     c.verifier_enabled = env.get("CACHE_VERIFIER_ENABLED", "false").lower() in ("1", "true", "yes")
     c.verifier_model = env.get("CACHE_VERIFIER_MODEL", c.verifier_model)
     c.verifier_revision = env.get("CACHE_VERIFIER_REVISION", c.verifier_revision)
@@ -202,6 +209,8 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
     # Environment values bypass the field constraints above, and a threshold below 0 would accept every candidate without saying so.
     if not 0.0 <= c.verifier_threshold <= 1.0:
         raise ValueError(f"CACHE_VERIFIER_THRESHOLD must be between 0 and 1, not {c.verifier_threshold}")
+    if c.embedding_threads < 0 or c.embedding_max_batch < 1:
+        raise ValueError("EMBEDDING_THREADS must be 0 or more and EMBEDDING_MAX_BATCH at least 1")
     if c.verifier_timeout_ms < 1 or c.verifier_concurrency < 1:
         raise ValueError("CACHE_VERIFIER_TIMEOUT_MS and CACHE_VERIFIER_CONCURRENCY must be at least 1")
     return s

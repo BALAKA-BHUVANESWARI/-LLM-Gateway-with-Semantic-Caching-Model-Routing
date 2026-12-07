@@ -1,6 +1,7 @@
 """FastAPI entry point.  Run:  uvicorn app.main:create_app --factory --reload"""
 from __future__ import annotations
 
+import gc
 import os
 import time
 from contextlib import asynccontextmanager
@@ -50,6 +51,15 @@ def _error_response(status: int, message: str, code: str, error_type: str, retry
     return JSONResponse(body, status_code=status, headers=out or None)
 
 
+def _freeze_startup_heap() -> None:
+    """Loading torch and the models leaves a large heap. The first full garbage collection after startup walks all of it and stopped the event
+    loop for ~450 ms (README "Load test"). Collect once now, while nothing is served, and keep what survives out of the collector's reach."""
+    t0 = time.perf_counter()
+    gc.collect()
+    gc.freeze()
+    logging.getLogger("gateway").info("gc_frozen", extra={"fields": {"objects": gc.get_freeze_count(), "seconds": round(time.perf_counter() - t0, 3)}})
+
+
 def create_app(
     settings: Settings | None = None,
     providers: dict[str, LLMProvider] | None = None,
@@ -76,7 +86,7 @@ def create_app(
                     if cc.verifier_enabled and cc.semantic_enabled else None)       # no semantic cache, nothing to verify
         cache = CacheService(
             aioredis.from_url(cc.redis_url, socket_connect_timeout=1, socket_timeout=2),
-            SentenceTransformerEmbedder(cc.embedding_model),
+            SentenceTransformerEmbedder(cc.embedding_model, cc.embedding_threads, cc.embedding_max_batch),
             cc,
             verifier,
         )
@@ -87,13 +97,16 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
+        loaded_models = False
         if cache is not None:
             if hasattr(cache.embedder, "load") and not getattr(cache.embedder, "loaded", True):
                 await asyncio.to_thread(cache.embedder.load)  # load the model before serving traffic
+                loaded_models = True
             verifier = getattr(cache, "verifier", None)
             if verifier is not None and hasattr(verifier, "load") and not getattr(verifier, "loaded", True):
                 try:
                     await asyncio.to_thread(verifier.load)
+                    loaded_models = True
                 except Exception as exc:  # stay available: without a verifier every semantic candidate is declined, exact hits still work
                     logging.getLogger("gateway.cache").error(
                         "cache_verifier_unavailable_at_startup", extra={"fields": {"error": f"{type(exc).__name__}: {exc}"[:200]}})
@@ -106,7 +119,12 @@ def create_app(
             await stats_persistence.load(router.stats)    # resume the routing engine's history
         if quality is not None:
             await quality.start()
+        frozen = loaded_models and settings.gc_freeze
+        if frozen:
+            _freeze_startup_heap()
         yield
+        if frozen:
+            gc.unfreeze()                                 # the next app in this process (tests, the evaluation) starts from a normal collector
         if quality is not None:
             await quality.stop()                          # before the providers close: the judge uses them
         if stats_persistence is not None and router is not None:
