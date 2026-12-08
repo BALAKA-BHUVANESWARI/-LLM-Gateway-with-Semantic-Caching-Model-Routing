@@ -156,7 +156,7 @@ What you can see: the `X-Cache-Verifier-Score` response header on `HIT-SEMANTIC`
 | 0.92 | 27 | 16 / 11 | 15 / 2 | 1/16 = 6% (95% CI 1% to 28%) | 9/11 = 82% (95% CI 52% to 95%) |
 | 0.96 | 10 | 8 / 2 | 7 / 0 | 1/8 = 12% (95% CI 2% to 47%) | 2/2 = 100% (95% CI 34% to 100%) |
 
-A check took 38 ms on average (95th percentile 53 ms) over 109 sequential calls on one machine, so the default 400 ms timeout is far above it. Raising the verifier threshold from 0.5 to 0.9 loses more equivalent hits (25% to 41%) and stops no more wrong ones (93% both), and 0.1 to 0.4 lose fewer (11% to 20%) while stopping 90% to 93%, so 0.5 is not obviously the best: **the threshold is tuned on pairs you can see here, confirm it on pairs you have not looked at.** The pairs are hard near misses written by the assistant and labelled by it (no human review), not live traffic, so these rates are not the share of real requests that would change. The model was trained on QQP, which is why QQP is not used to judge it. The tests around the model use a fake scorer and a stand-in model.
+A check took 38 ms on average (95th percentile 53 ms) over 109 sequential calls on one machine, so the default 400 ms timeout is far above it. Measured again later with the same pairs: 31.5 ms (95th percentile 35.8 ms) with torch's default 4 threads and 42.6 ms (49.4 ms) with one thread, which is the gateway's default now (`EMBEDDING_THREADS`, see Load test). Raising the verifier threshold from 0.5 to 0.9 loses more equivalent hits (25% to 41%) and stops no more wrong ones (93% both), and 0.1 to 0.4 lose fewer (11% to 20%) while stopping 90% to 93%, so 0.5 is not obviously the best: **the threshold is tuned on pairs you can see here, confirm it on pairs you have not looked at.** The pairs are hard near misses written by the assistant and labelled by it (no human review), not live traffic, so these rates are not the share of real requests that would change. The model was trained on QQP, which is why QQP is not used to judge it. The tests around the model use a fake scorer and a stand-in model.
 
 **Limits:** top-1 only; English pairs only; no circuit breaker (a model that hangs costs each semantic candidate up to `CACHE_VERIFIER_TIMEOUT_MS` until it recovers); one more model in the process (memory and CPU) and one prediction per semantic candidate; the handwritten pairs are near misses chosen to be hard, not a sample of real traffic.
 
@@ -637,22 +637,61 @@ differs in a number or in negation stays blocked; no real paraphrase is blocked)
 `scripts/load_test.py` is a closed-loop load generator: N clients, each sends its next request when the last one is answered. The workload mixes unique questions (misses), exact repeats and paraphrases (`--repeat`, `--paraphrase`, `--hard`); anything but a 200 with a chat completion is counted as a failure and listed by status. Run it against a **throwaway** gateway, never your everyday stack: it fills the cache and the metrics, and with real keys loaded it makes real provider calls (my first attempt did exactly that: the keys in `.env` were picked up, 1,143 of 2,000 requests came back 429 from the free-tier limits, and those numbers were thrown away). Blank the keys, give the instance its own cache prefix and keep it on Redis database 0 (RediSearch indexes cannot live in another database, so a test instance there fails every semantic lookup):
 
 ```powershell
-$env:GROQ_API_KEY=""; $env:GEMINI_API_KEY=""; $env:OPENAI_API_KEY=""; $env:CACHE_PREFIX="loadtest"; $env:LIMITS_ENABLED="false"; $env:MOCK_LATENCY_MS="50"
+$env:GROQ_API_KEY=""; $env:GEMINI_API_KEY=""; $env:OPENAI_API_KEY=""; $env:CACHE_PREFIX="loadtest"; $env:LIMITS_ENABLED="false"; $env:MOCK_LATENCY_MS="50"; $env:MOCK_LATENCY_JITTER_MS="10"
 python -m uvicorn app.main:create_app --factory --port 8099
 python scripts/load_test.py --url http://127.0.0.1:8099 --concurrency 16 --requests 2000
+python scripts/load_test.py --url http://127.0.0.1:8099 --concurrency 128 --requests 3000 --processes 4
 ```
 
-Check that `x-model-used` starts with `mock-` before trusting a run. Afterwards drop the `loadtest:idx` index and the `loadtest:*` keys; do not `FLUSHDB`.
+Check that `x-model-used` starts with `mock-` before trusting a run. Afterwards drop the `loadtest:idx` index and the `loadtest:*` keys; do not `FLUSHDB`. `--processes N` shares the clients and the requests between N generator processes that start together; the report merges their raw numbers. Look at the generator's own CPU before you trust a number: with 64 clients one process needed 0.9 of a core for about 100 requests per second, so the first table that stood here (one process) was partly measuring the generator.
 
-*Measured once, on the author's Windows machine (CPU only, one uvicorn worker, mock provider with 50 ms simulated latency, limits off, MiniLM embedder, 20% repeats / 10% paraphrases / 20% unique hard / 50% unique easy, seeds 31 to 33; the cache state differs between runs, so the hit shares do):*
+### What limited the throughput
 
-| clients | requests | requests per second | hits | median / 95th percentile, all | median / 95th percentile, misses (unique) | failures |
-|---|---|---|---|---|---|---|
-| 1 | 200 | 14.5 | 58 | 89 / 105 ms | 92 / 102 ms | 0 |
-| 16 | 2,000 | 64.8 | 661 | 316 / 388 ms | 330 / 396 ms | 0 |
-| 64 | 2,000 | 82.1 | 1,188 | 516 / 1,385 ms | 539 / 1,390 ms | 0 |
+The first version of this section reported 14.5, 64.8 and 82.1 requests per second for 1, 16 and 64 clients, said that the gateway and not the provider was the limit, and guessed that embedding the question on the CPU was the cause. That was only partly right: the model is not slow, the way the encoder calls were scheduled was. What I measured, with the generator spread over several processes, a timer around each step of a request and the CPU used per thread (the measuring wrapper is not part of the repository):
 
-What it says: a miss costs about 90 ms with one client, 50 ms of which is the simulated provider, so about 40 ms is the gateway (embedding the question, the cache lookup, routing, the write); a hit is about 7 ms. Throughput stops growing between 16 and 64 clients (about 65 to 80 requests per second on this machine) while latency keeps growing: the gateway, not the provider, is the limit at that point. I did **not** profile where the time goes (the embedding on the CPU is the likely cause, not verified), did not run more than one worker or container, did not test streaming, auth, real providers or longer than a few minutes. The numbers describe this machine and this mock, not production capacity.
+- **Before** (the code of commit `ce42756`): each question was encoded in a thread of the default `asyncio.to_thread` pool, up to 12 at once, each running torch with its default thread count (4 on this machine). In a stand-alone test with no server and no Redis (threads that each call the encoder in a loop; the script is not in the repository), one caller encoded 41 to 77 questions per second, and 4, 12 and 32 callers together reached only 80 to 96 per second: more callers added waiting and no throughput (a call took 41 to 44 ms with 4 callers, 119 to 131 ms with 12, 351 to 378 ms with 32). In one diagnostic run of the old code with per-step timers (one torch thread, 16 clients, 31 requests per second on a busier machine, so not comparable with the tables) the encode step took 356 ms on average where it takes 23 ms alone, and each Redis call made from the event loop 26 to 30 ms. At 16 clients the server used 4.1 cores (3.6 of them in worker threads, 0.5 in the event-loop thread) and the machine was 93% busy. With **one** client the server already used 2.6 to 2.8 cores for 16 to 18 requests per second; with four torch threads and the OpenMP runtime's spin-wait switched off (`KMP_BLOCKTIME=0`) the same one-client run used 0.55 cores. I did not separate CPU oversubscription from contention for the interpreter lock; both disappear with one encoder thread.
+- **After.** One encoder thread takes whatever questions are queued at that moment, never waiting to fill a batch, and encodes them in one call (`EMBEDDING_MAX_BATCH`, default 32), with torch limited to one thread (`EMBEDDING_THREADS`, default 1). In the stand-alone test one thread encoding a batch of 8, 16, 32 and 64 questions reached 124, 140, 150 and 144 questions per second (a batch of 32 takes 213 ms). A batched vector matches the one-at-a-time vector to a cosine of at least 0.9999998. Limiting torch to one thread alone (the old pool with `OMP_NUM_THREADS=1`) gave 88 requests per second at 16 clients in one run, using 1.4 cores; the batching thread gave 120 to 135.
+- **The garbage collector.** The first full collection after startup walked everything torch and the models had left on the heap and stopped the event loop: 450 ms in one 16-client run of the new code (the event loop's worst lag was 451 ms), 821 and 998 ms in the two 16-client runs of the old code. With `GC_FREEZE` (default on, below) the same 16-client run had no full collection and a worst lag of 69 ms (one run each).
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `EMBEDDING_THREADS` | `1` | torch's thread count for the whole process (the cache-hit verifier's model too); `0` leaves torch's own default |
+| `EMBEDDING_MAX_BATCH` | `32` | most questions encoded in one call; not tuned |
+| `GC_FREEZE` | `true` | collect once after the models are loaded at startup, then freeze what survives; undone at shutdown |
+
+### Before and after
+
+Same machine, same mock provider (50 ms, 10 ms jitter), limits off, `LOG_LEVEL=WARNING`, a cache with no `loadtest:*` keys at the start of each run, and the same seeds, so the workload is the same in every run. The runs alternated: before, after, before, after. 1 and 16 clients: one generator process, 1,000 requests; 64 and 128 clients: 3 and 4 generator processes, 3,000 requests. Each cell is requests per second, then the median and 95th percentile latency of all requests:
+
+| clients (generator processes) | requests | before, run 1 | after, run 1 | before, run 2 | after, run 2 |
+|---|---|---|---|---|---|
+| 1 (1) | 1,000 | 18.0 rps, 63 / 96 ms | 17.3 rps, 75 / 94 ms | 15.8 rps, 76 / 113 ms | 17.8 rps, 69 / 88 ms |
+| 16 (1) | 1,000 | 77.0 rps, 73 / 472 ms | 134.8 rps, 31 / 323 ms | 74.5 rps, 78 / 463 ms | 131.7 rps, 35 / 369 ms |
+| 64 (3) | 3,000 | 52.5 rps, 1,077 / 2,161 ms | 115.0 rps, 477 / 1,135 ms | 55.5 rps, 978 / 2,425 ms | 128.6 rps, 467 / 1,017 ms |
+| 128 (4) | 3,000 | 71.8 rps, 930 / 4,701 ms | 168.0 rps, 308 / 2,239 ms | 79.5 rps, 1,128 / 2,677 ms | 193.5 rps, 270 / 1,773 ms |
+
+The cache is not emptied between the levels of one run, so the hit share grows (30%, 62%, 45% and 66% of the requests) and the rows cannot be compared with each other, only the before and after columns of one row. The hit counts are identical in every run of a row (299, 619, 1,359 and 1,980), so the cache behaved the same before and after, and there were no failures. What it shows:
+
+- **One client: no change.** 16 to 18 requests per second both before and after, with a median of 63 to 76 ms before and 69 to 75 ms after: a single client never has a queue, and one thread encodes a single question no faster than four. What changed is the CPU: 2.6 to 2.8 cores before, 0.3 after.
+- **16 clients:** 74.5 and 77.0 requests per second before, 131.7 and 134.8 after (+75% to +77%); median 73 to 78 ms before, 31 to 35 ms after. The 95th percentile (463 to 472 ms before, 323 to 369 ms after) is still above 300 ms and I did not look into that tail.
+- **64 and 128 clients:** 52.5 and 55.5 requests per second before, 115.0 and 128.6 after at 64 clients; 71.8 and 79.5 before, 168.0 and 193.5 after at 128 (a factor of 2.2 to 2.4 in each pair of runs). The median fell by more than half (1.0 to 1.1 s to 0.47 s at 64 clients, 0.9 to 1.1 s to 0.27 to 0.31 s at 128), the 95th percentile from 2.2 to 4.7 s to 1.0 to 2.2 s.
+- **Resources, at 16 clients and above:** server CPU 3.4 to 4.2 cores before, 1.0 to 1.3 after; the machine 93% to 99% busy before, 53% to 75% after; the worst event-loop lag 0.4 to 1.0 s before, 23 to 101 ms after; the slowest full garbage collection 0.36 to 1.0 s before, at most 41 ms after.
+
+### Torch threads, after the change
+
+One run each, one generator process (the 64-client rows of these runs were limited by the generator and are left out):
+
+| `EMBEDDING_THREADS` | 1 client: requests/s, server cores | 16 clients: requests/s, server cores |
+|---|---|---|
+| 1 | 17.9, 0.30 | 126.3, 0.99 |
+| 2 | 19.8, 1.19 | 139.1, 1.75 |
+| 4 | 15.9, 2.53 | 118.4, 2.95 |
+
+Four threads were not faster than one at either level and used 3 to 8 times the CPU. Two were 10% faster at 16 clients for 75% more CPU, which is inside the spread between runs of the same one-thread setting (120 to 135 over four runs), so the default is 1. The thread count is process-wide: the cache-hit verifier's model runs with it too, and a check took 42.6 ms on average (95th percentile 49.4 ms) against 31.5 ms (35.8 ms) with torch's default 4 threads, over the same 109 sequential checks.
+
+### What this does not show
+
+One Windows 11 machine with 8 logical CPUs, shared with the Docker stack, the load generator and whatever else was running (other programs used about 2 to 3 of the 8 logical CPUs during these runs), so absolute numbers are not capacity figures. The provider was the mock, so nothing here includes real provider latency, streaming, authentication, rate limits or the verifier. Each run lasted well under two minutes, with one uvicorn worker and one container. The Linux image was **not** measured: how much torch's threads spin while idle depends on the OpenMP runtime, so the CPU figures and the choice of 1 thread may differ there. After the change the process uses about 1.3 of the 8 cores and the machine is not full, so something inside the single process (I suspect the interpreter lock; not examined) is the next limit, and more workers were not tried. One run at one client (not part of the tables) returned 422 hits where every other run returned 299, with the same cache prefix; I could not reproduce it and do not know why. The default batch size and the choice of one thread were not tuned beyond the runs above.
 
 ## Tests
 
@@ -663,13 +702,13 @@ python -m pytest
 ```
 No real API calls are made (httpx `MockTransport` + the mock provider).
 
-The suite has 861 tests. Phase 10 added 167: unit tests for keys, secrets and redaction, the audit chain, the security config, client-address handling and the deployment files (`tests/unit/test_security_*.py`);
+The suite has 914 tests. Phase 10 added 167: unit tests for keys, secrets and redaction, the audit chain, the security config, client-address handling and the deployment files (`tests/unit/test_security_*.py`);
 API tests for every endpoint and role with an in-memory key store (`test_auth_api.py`, `test_security_audit_api.py`, no Redis needed); `test_auth_redis.py` against real Redis (keys surviving a restart,
 cache and limit isolation between teams, audit streams, the audit file's chain check through the CLI); and two more checks in `tests/e2e/`. Phase 11 added 158: the statistics helpers (`test_quality_stats.py`); the judge's prompt layout, strict parsing, injection fencing, verdict cache, budget and retries (`test_quality_judge.py`);
 the live sampler: what is and is not sampled, the sensitive-text filter, queue and budget limits, failure isolation and the cache-audit bands (`test_quality_service.py`); the review queue, page and report (`test_human_review.py`);
 the routing-quality analysis (`test_routing_quality.py`); the regression checker with its golden tests (`test_regress.py`); the API, including streams and a cache audit against real Redis (`tests/integration/test_quality_api.py`);
 and the dashboard row (`test_monitoring_config.py`). Deliberately breaking each of the sampler's safety properties (the sensitive-text skip, the team filter, the 1/0 feed to the router, the audit band tally, failure isolation, no error text in logs,
-queue-full counting, the truncation notice, the stream completeness conditions) made at least one test fail. A later hardening round added 14 tests (`test_ci_config.py`: the workflow and the workload hash; the hyphenated `non-` guard in `test_cache_policy.py` and `tests/integration/test_cache.py`); putting the platform line endings back into the workload writer and removing the `non-` rule each made a test fail. In the last full run, with the Docker stack up (about 100 s), 859 passed, 1 was skipped and 1 failed. `tests/e2e/` checks a *running* stack and
+queue-full counting, the truncation notice, the stream completeness conditions) made at least one test fail. A later hardening round added 14 tests (`test_ci_config.py`: the workflow and the workload hash; the hyphenated `non-` guard in `test_cache_policy.py` and `tests/integration/test_cache.py`); putting the platform line endings back into the workload writer and removing the `non-` rule each made a test fail. The load-ceiling work added 53: 24 for the batching embedder (`test_embedder.py`), 14 for the heap freeze (`test_gc_freeze.py`) and 15 more for the load generator (`test_load_test.py`, including a run with two real processes); breaking each rule of the embedder and of the freeze on purpose (27 and 15 ways) made a test fail every time. In the last full run, with the Docker stack up (about 210 s), 912 passed, 1 was skipped and 1 failed. `tests/e2e/` checks a *running* stack and
 skips when it is down; with `AUTH_MODE=required` pass `GATEWAY_API_KEY` (a member key) and, if set, `METRICS_TOKEN`. The skipped test only runs against such a stack. The failure is
 `test_grafana_datasource_and_dashboard_are_provisioned`, which logs in to Grafana as `admin` with `$GRAFANA_ADMIN_PASSWORD` (default `admin`) and fails when the Grafana volume holds a different admin password, as it does
 on the author's machine: it says nothing about the gateway.

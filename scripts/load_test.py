@@ -8,9 +8,9 @@ metrics. The README ("Load test") shows a throwaway instance with the mock provi
 
 The workload mixes unique questions (cache misses), exact repeats and paraphrases (hits) in the shares given by --repeat and
 --paraphrase. Every answer is checked: a non-200 status or a body that is not a chat completion counts as a failure and is listed by
-status. One Python process can generate about 100 requests per second (it needs a whole core for that): above that, give it more
---processes, and watch the load generator's own CPU, or you measure the generator and not the gateway. Numbers are for the machine
-and the settings you ran it on.
+status. With 64 clients one Python process needed 0.9 of a core for about 100 requests per second on the author's machine (with 16 clients
+0.3 to 0.4 of a core for about 130): with many clients give it more --processes, and watch the load generator's own CPU, or you measure
+the generator and not the gateway. Numbers are for the machine and the settings you ran it on.
 """
 from __future__ import annotations
 

@@ -2,8 +2,8 @@
 
 One encoder thread serves every caller, and questions that arrive while it is busy are encoded together in its next call (at most `max_batch`).
 Why not one thread per call: with the default thread pool the encoder threads contended with each other and with the event loop that serves
-every request (README "Load test": in a 16-client run an encode that takes 24 ms alone took 356 ms, and every Redis call on the event loop
-waited about 25 ms). One thread with batches keeps the loop free and encodes more questions per second."""
+every request (README "Load test": in one diagnostic 16-client run with one torch thread an encode that takes about 23 ms alone took 356 ms, and
+every Redis call made from the event loop took 26 to 30 ms). One thread with batches keeps the loop free and encodes more questions per second."""
 from __future__ import annotations
 
 import asyncio
