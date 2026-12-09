@@ -8,6 +8,47 @@ streaming + tool calling, the scored routing engine, and security/multi-tenancy 
 **No human labels exist yet**, so the judge is unvalidated: read [Advanced evaluation](#advanced-evaluation-phase-11) before trusting a judged number.
 **Security is OFF by default** (so local demos need no key): read [Security and multi-tenancy](#security-and-multi-tenancy-phase-10) before putting the gateway on any port other people can reach.
 
+## Screenshots
+
+Taken from the [Docker stack](#run-with-docker-full-stack) while `scripts/demo_traffic.py` and about ten minutes of steady requests were running. Most requests went to the mock models; a handful were routed to Groq's free tier. Costs are estimates (simulated for the mock models) and these are demo numbers, not a benchmark: measured throughput is under [Load test](#load-test).
+
+### Grafana dashboard
+
+![Grafana dashboard: overview and caching](screenshots/04-grafana-overview-caching.png)
+
+**Overview and Caching.** Request rate by status, end-to-end latency, exact vs semantic hit rate, cache outcomes, cache lookup latency and nearest-neighbour similarity.
+
+![Grafana dashboard: cost and tokens, models and routing, provider latency](screenshots/05-grafana-cost-routing-latency.png)
+
+**Cost and tokens, Models and routing, Provider latency.** Estimated cost and the savings from the cache and from routing, which model served each request, and latency per model.
+
+![Grafana dashboard: reliability, team usage controls, offline evaluation](screenshots/06-grafana-reliability-team-limits-evaluation.png)
+
+**Reliability, Team usage controls, Offline evaluation.** Circuit breakers, rate-limit violations, budget use and rejections per team, and the last offline evaluation run (static values from `eval/reports/`, not live traffic). The failure panels are empty: no provider call failed during this run.
+
+<details>
+<summary>Security and answer-quality rows (mostly empty unless switched on)</summary>
+
+![Grafana dashboard: security and answer quality](screenshots/07-grafana-security-quality.png)
+
+The authentication and access counters stay at zero while `AUTH_MODE` is off, and the answer-quality panels stay empty until quality sampling is enabled: see [Security and multi-tenancy](#security-and-multi-tenancy-phase-10) and [Advanced evaluation](#advanced-evaluation-phase-11).
+
+</details>
+
+### Prometheus
+
+![Prometheus targets page: the gateway and Prometheus are up](screenshots/02-prometheus-targets.png)
+
+![Prometheus graph page: chat requests by status and cache results](screenshots/03-prometheus-graphs.png)
+
+**Targets, and two queries over the last ten minutes.** Chat requests per second by status (the 402s and 429s come from the demo teams with a tiny budget and a low rate limit) and cache lookups by outcome.
+
+### API docs
+
+![Swagger UI of the gateway](screenshots/01-gateway-api-docs.png)
+
+**OpenAPI docs at `/docs`.** The OpenAI-compatible `/v1/chat/completions`, plus health, metrics, cache, usage, routing, key management, audit and quality endpoints.
+
 ## Run locally
 
 ```powershell
