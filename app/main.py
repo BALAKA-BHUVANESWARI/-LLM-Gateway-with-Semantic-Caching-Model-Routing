@@ -1,4 +1,4 @@
-"""FastAPI entry point.  Run:  uvicorn app.main:create_app --factory --reload"""
+"""FastAPI entry point.  Run:  uvicorn app.main:create_app --factory --reload   (several workers: python -m app.serve)"""
 from __future__ import annotations
 
 import gc
@@ -17,8 +17,6 @@ from fastapi.responses import FileResponse, JSONResponse
 import asyncio
 import logging
 
-import redis.asyncio as aioredis
-
 from .cache.embeddings import SentenceTransformerEmbedder
 from .cache.store import CacheService
 from .cache.verifier import CrossEncoderVerifier
@@ -32,6 +30,7 @@ from .routing.router import ModelRouter
 from .routing.stats import StatsRegistry
 from .errors import GatewayError
 from .providers import LLMProvider, build_providers
+from .redis_client import connect_redis
 from .quality.config import load_quality
 from .quality.service import build_quality
 from .routes import audit as audit_routes, chat, keys, quality as quality_routes, routing, system
@@ -60,6 +59,22 @@ def _freeze_startup_heap() -> None:
     logging.getLogger("gateway").info("gc_frozen", extra={"fields": {"objects": gc.get_freeze_count(), "seconds": round(time.perf_counter() - t0, 3)}})
 
 
+def _log_workers(settings: Settings, security) -> None:
+    """With several workers, say so at startup and warn about the settings that make one worker's view differ from the next one's.
+    What is shared and what is not: README "Several workers"."""
+    if settings.workers <= 1:
+        return
+    log = logging.getLogger("gateway")
+    log.info("workers", extra={"fields": {"workers": settings.workers}})
+    if metrics.multiprocess_dir() is None:
+        log.warning("metrics_per_worker", extra={"fields": {
+            "advice": "start the gateway with python -m app.serve: otherwise /metrics shows only the worker that happens to answer the scrape"}})
+    audit = security.cfg.audit
+    if audit.enabled and not audit.redis_stream:
+        log.warning("audit_query_per_worker", extra={"fields": {
+            "advice": "set AUDIT_REDIS_STREAM=true: otherwise GET /v1/audit shows only the events of the worker that answers it"}})
+
+
 def create_app(
     settings: Settings | None = None,
     providers: dict[str, LLMProvider] | None = None,
@@ -77,6 +92,7 @@ def create_app(
     settings = settings or load_settings(env)
     setup_logging(settings.log_level)
     security = build_security(settings, env, store=key_store, audit=audit)    # first: a missing/weak admin key stops startup here
+    _log_workers(settings, security)
     pricing = pricing or load_pricing(settings.pricing_file)
     providers = providers if providers is not None else build_providers(settings, env)
 
@@ -85,7 +101,7 @@ def create_app(
         verifier = (CrossEncoderVerifier(cc.verifier_model, cc.verifier_revision, cc.verifier_timeout_ms / 1000, cc.verifier_concurrency)
                     if cc.verifier_enabled and cc.semantic_enabled else None)       # no semantic cache, nothing to verify
         cache = CacheService(
-            aioredis.from_url(cc.redis_url, socket_connect_timeout=1, socket_timeout=2),
+            connect_redis(cc.redis_url, cc.redis_max_connections),
             SentenceTransformerEmbedder(cc.embedding_model, cc.embedding_threads, cc.embedding_max_batch),
             cc,
             verifier,
@@ -142,7 +158,7 @@ def create_app(
     app.state.security = security
     reliability = reliability or Reliability(settings.reliability)
     if limits is None and settings.limits_enabled:
-        limits = LimitService(aioredis.from_url(settings.cache.redis_url, socket_connect_timeout=1, socket_timeout=2), load_limits(settings.limits_config),
+        limits = LimitService(connect_redis(settings.cache.redis_url, settings.cache.redis_max_connections), load_limits(settings.limits_config),
                               f"{settings.cache.prefix}-limits")  # separate prefix: cache invalidation never touches it
     if settings.routing_enabled:
         routing_cfg = load_routing(settings.routing_config, env)
@@ -165,9 +181,10 @@ def create_app(
                 **inversion, "engine": routing_cfg.engine, "require_saving": routing_cfg.require_saving}})
         if settings.routing_stats_persist:
             stats_persistence = StatsPersistence(
-                aioredis.from_url(settings.cache.redis_url, socket_connect_timeout=1, socket_timeout=2),
+                connect_redis(settings.cache.redis_url, settings.cache.redis_max_connections),
                 f"{settings.cache.prefix}-routing:stats", settings.routing_stats_flush_s)
-    quality = build_quality(load_quality(settings.quality_config, env), pricing, providers, router.stats if router else None)
+    quality = build_quality(load_quality(settings.quality_config, env), pricing, providers, router.stats if router else None,
+                            workers=settings.workers)
     app.state.gateway = GatewayService(settings, pricing, providers, cache, router, reliability, limits, stats_persistence, quality)
     if quality is not None:
         quality.after_observe = app.state.gateway._persist_stats      # measured quality survives restarts with the rest of the routing history

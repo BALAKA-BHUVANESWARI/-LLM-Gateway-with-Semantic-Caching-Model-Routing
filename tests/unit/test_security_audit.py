@@ -166,7 +166,7 @@ def test_rotation_keeps_the_chain_and_a_bounded_number_of_files(tmp_path):
     log, _ = make(tmp_path, max_file_bytes=1024, max_files=2)
     for i in range(60):
         log.emit("request", team="a", status=200, detail={"i": i})
-    names = sorted(p.name for p in tmp_path.iterdir())
+    names = sorted(p.name for p in tmp_path.iterdir() if p.name != "audit.jsonl.lock")  # the lock file the workers share is not a log file
     assert names == ["audit.jsonl", "audit.jsonl.1", "audit.jsonl.2"]                   # never more than live + max_files
     files = discover_files(tmp_path / "audit.jsonl")
     assert [p.name for p in files] == ["audit.jsonl.2", "audit.jsonl.1", "audit.jsonl"]    # oldest first

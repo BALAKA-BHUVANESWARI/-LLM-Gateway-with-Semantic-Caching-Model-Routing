@@ -1,6 +1,15 @@
 """Prometheus metrics. Labels are bounded (provider/model come from pricing.yaml);
-team IDs and prompts are deliberately NOT used as labels."""
-from prometheus_client import Counter, Gauge, Histogram
+team IDs and prompts are deliberately NOT used as labels.
+
+Several workers (python -m app.serve): the launcher sets PROMETHEUS_MULTIPROC_DIR before the first worker imports prometheus_client, which
+then keeps every worker's numbers in files, and `render()` below adds them up for /metrics. Counters and histograms are totals and simply
+add up. A gauge is one worker's view, so each one says how the views are combined: `livemax` is the largest value among the workers that
+are still running (what the dashboard's `max by (...)` queries took across instances anyway), `livesum` is their sum. No gauge may
+leave it out: the default would report one series per worker, each with a `pid` label that changes whenever a worker is replaced."""
+import os
+from pathlib import Path
+
+from prometheus_client import CollectorRegistry, Counter, Gauge, Histogram, generate_latest, multiprocess
 
 REQUESTS = Counter(
     "gateway_requests_total", "Chat requests that reached a provider", ["provider", "model", "status"]
@@ -68,10 +77,12 @@ ROUTING_PRICE_GUARD = Counter(
     "Easy questions answered by a strong-tier model because the cheap-tier pick was not expected to cost less", ["from_model", "to_model"],
 )
 ROUTING_MODEL_LATENCY_MS = Gauge(
-    "gateway_routing_model_latency_ms", "Median latency of recent requests per model, as seen by the routing engine", ["model"]
+    "gateway_routing_model_latency_ms", "Median latency of recent requests per model, as seen by the routing engine", ["model"],
+    multiprocess_mode="livemax",
 )
 ROUTING_MODEL_ERROR_RATE = Gauge(
-    "gateway_routing_model_error_rate", "Recent, time-decayed failure rate per model, as seen by the routing engine", ["model"]
+    "gateway_routing_model_error_rate", "Recent, time-decayed failure rate per model, as seen by the routing engine", ["model"],
+    multiprocess_mode="livemax",
 )
 
 
@@ -79,6 +90,7 @@ ROUTING_MODEL_QUALITY = Gauge(
     "gateway_routing_model_quality",
     "Share of good-enough answers the routing engine expects per model and complexity (prior blended with judge measurements)",
     ["model", "complexity"],
+    multiprocess_mode="livemax",
 )
 
 
@@ -95,11 +107,11 @@ def record_model_stats(model: str, stats) -> None:
 # ---- reliability & usage controls (Phase 5) ----
 RETRIES = Counter("gateway_provider_retries_total", "Provider retries", ["provider", "kind"])
 FALLBACKS = Counter("gateway_fallbacks_total", "Fallbacks to another model after a provider failure", ["from_model", "to_model"])
-CIRCUIT_STATE = Gauge("gateway_circuit_breaker_state", "0=closed 1=half_open 2=open", ["provider"])
+CIRCUIT_STATE = Gauge("gateway_circuit_breaker_state", "0=closed 1=half_open 2=open", ["provider"], multiprocess_mode="livemax")
 RATE_LIMITED = Counter("gateway_rate_limit_violations_total", "Requests rejected by team rate limits", ["kind"])  # requests | tokens
 BUDGET_REJECTIONS = Counter("gateway_budget_rejections_total", "Requests rejected because the team budget is exhausted")
 BUDGET_WARNINGS = Counter("gateway_budget_warnings_total", "Budget warning thresholds crossed", ["threshold"])
-BUDGET_USED_RATIO = Gauge("gateway_team_budget_used_ratio", "Monthly budget used (configured teams only)", ["team"])
+BUDGET_USED_RATIO = Gauge("gateway_team_budget_used_ratio", "Monthly budget used (configured teams only)", ["team"], multiprocess_mode="livemax")
 LIMITS_ERRORS = Counter("gateway_limits_errors_total", "Limits backend errors (fail-open)", ["op"])
 
 # ---- security (Phase 10). Labels are fixed vocabularies: no team, key or address ever becomes a label. ----
@@ -133,8 +145,8 @@ CACHE_AUDIT = Counter(
 )  # band: similarity band (<0.92 ... >=0.98) ; verdict: adequate | inadequate
 JUDGE_TOKENS = Counter("gateway_quality_judge_tokens_total", "Tokens spent on judge calls")
 JUDGE_COST_USD = Counter("gateway_quality_judge_cost_usd_total", "Estimated cost of judge calls (not actual billing)", ["simulated"])
-QUALITY_QUEUE_DEPTH = Gauge("gateway_quality_queue_depth", "Judge jobs waiting")
-QUALITY_BUDGET_USED = Gauge("gateway_quality_budget_used_ratio", "Share of the rolling judge-token budget used")
+QUALITY_QUEUE_DEPTH = Gauge("gateway_quality_queue_depth", "Judge jobs waiting", multiprocess_mode="livesum")
+QUALITY_BUDGET_USED = Gauge("gateway_quality_budget_used_ratio", "Share of the rolling judge-token budget used", multiprocess_mode="livemax")
 
 # ---- HTTP level, routing savings, last evaluation (Phase 6) ----
 HTTP_REQUESTS = Counter("gateway_http_requests_total", "HTTP requests handled", ["route", "status"])
@@ -147,9 +159,12 @@ ROUTING_SAVINGS_USD = Counter(
     "Counterfactual saving of routing: cost of DEFAULT_MODEL for the same tokens minus the cost of the routed model", ["simulated"],
 )
 # Static gauges describing the most recent offline evaluation run (eval/reports/summary.json), not live traffic.
-EVAL_FALSE_HIT_RATE = Gauge("gateway_eval_false_hit_rate", "False semantic hits / semantic hits in the last evaluation run", ["mode", "simulated"])
-EVAL_CACHE_HIT_RATE = Gauge("gateway_eval_cache_hit_rate", "Cache hit rate in the last evaluation run (cold pass)", ["mode", "simulated"])
-EVAL_COST_SAVED_PCT = Gauge("gateway_eval_cost_saved_percent", "Cost saved vs baseline in the last evaluation run (cold pass)", ["mode", "simulated"])
+EVAL_FALSE_HIT_RATE = Gauge("gateway_eval_false_hit_rate", "False semantic hits / semantic hits in the last evaluation run", ["mode", "simulated"],
+                            multiprocess_mode="livemax")
+EVAL_CACHE_HIT_RATE = Gauge("gateway_eval_cache_hit_rate", "Cache hit rate in the last evaluation run (cold pass)", ["mode", "simulated"],
+                            multiprocess_mode="livemax")
+EVAL_COST_SAVED_PCT = Gauge("gateway_eval_cost_saved_percent", "Cost saved vs baseline in the last evaluation run (cold pass)", ["mode", "simulated"],
+                            multiprocess_mode="livemax")
 
 
 def load_eval_gauges(path) -> bool:
@@ -171,3 +186,50 @@ def load_eval_gauges(path) -> bool:
         if mode != "baseline" and base > 0:
             EVAL_COST_SAVED_PCT.labels(mode, sim).set(100 * (base - c["cost_usd"]) / base)
     return True
+
+
+# ---- the text /metrics serves ---------------------------------------------------------------------------------------
+def multiprocess_dir() -> str | None:
+    """The directory of prometheus_client's multiprocess mode, or None in the normal mode (one process, metrics in memory). The library
+    reads these variables once, when it is first imported: the launcher sets one before it starts the first worker."""
+    return os.environ.get("PROMETHEUS_MULTIPROC_DIR") or os.environ.get("prometheus_multiproc_dir") or None
+
+
+def _is_running(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)                       # signal 0 sends nothing, it only checks that the process exists (POSIX; on Windows it is a different signal)
+    except ProcessLookupError:
+        return False
+    except PermissionError:                   # it exists, and belongs to somebody else
+        return True
+    return True
+
+
+def forget_dead_workers(directory: str, is_running=_is_running) -> list[int]:
+    """Delete the 'live' gauge files of workers that no longer exist; returns their process ids.
+
+    prometheus_client keeps a gauge file per worker and drops it only when told that the worker died (`mark_process_dead`), which uvicorn's
+    supervisor never does: the values of a worker that was killed would be reported as current for as long as the container runs (an
+    open circuit breaker that nobody still sees, for one). Counters and histograms stay, they are totals."""
+    gone: set[int] = set()
+    for path in Path(directory).glob("gauge_live*_*.db"):
+        try:
+            pid = int(path.stem.rsplit("_", 1)[1])
+        except (IndexError, ValueError):
+            continue
+        if not is_running(pid):
+            multiprocess.mark_process_dead(pid, directory)
+            gone.add(pid)
+    return sorted(gone)
+
+
+def render() -> bytes:
+    """What Prometheus scrapes. One process: its own registry. Several workers: all of them added up."""
+    directory = multiprocess_dir()
+    if directory is None:
+        return generate_latest()
+    if os.name == "posix":
+        forget_dead_workers(directory)
+    registry = CollectorRegistry()
+    multiprocess.MultiProcessCollector(registry, path=directory)
+    return generate_latest(registry)

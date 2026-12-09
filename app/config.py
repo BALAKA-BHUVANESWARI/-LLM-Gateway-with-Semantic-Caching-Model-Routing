@@ -11,6 +11,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
 from .security.redact import redact_obj
+from .workers import worker_count
 
 # provider -> (API key env var, base URL env var, default base URL). Keys are read from the
 # environment only and are never stored in Settings, logged, or returned to clients.
@@ -37,6 +38,7 @@ class CacheSettings(BaseModel):
     enabled: bool = True
     semantic_enabled: bool = True
     redis_url: str = "redis://127.0.0.1:6379"
+    redis_max_connections: int = Field(default=1000, ge=1)    # per Redis client (cache, limits, keys, routing stats); callers beyond it wait (app/redis_client.py)
     prefix: str = "llmgw"
     version: str = "v1"  # bump to invalidate every cached entry
     ttl_s: int = 3600
@@ -145,6 +147,7 @@ class Settings(BaseModel):
     reliability: ReliabilitySettings = ReliabilitySettings()
     debug_headers: bool = False  # EVAL_DEBUG_HEADERS: expose X-Cache-Source-Id (evaluation only)
     gc_freeze: bool = True       # GC_FREEZE: once the ML models are loaded, move the startup heap out of the garbage collector's reach
+    workers: int = Field(default=1, ge=1)   # WEB_CONCURRENCY: worker processes in this container (python -m app.serve starts them; app/workers.py)
     routing_config: Path = Path("config/routing.yaml")
     routing_stats_persist: bool = False      # ROUTING_STATS_PERSIST: keep routing statistics in Redis across restarts
     routing_stats_flush_s: float = 10.0      # at most one Redis write per this many seconds
@@ -170,6 +173,7 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
     s.routing_enabled = env.get("ROUTING_ENABLED", "true").lower() in ("1", "true", "yes")
     s.debug_headers = env.get("EVAL_DEBUG_HEADERS", "false").lower() in ("1", "true", "yes")
     s.gc_freeze = env.get("GC_FREEZE", "true").lower() in ("1", "true", "yes")
+    s.workers = worker_count(env)
     s.limits_enabled = env.get("LIMITS_ENABLED", "true").lower() in ("1", "true", "yes")
     s.eval_summary = Path(env.get("EVAL_SUMMARY_PATH", s.eval_summary))
     s.limits_config = Path(env.get("LIMITS_CONFIG", s.limits_config))
@@ -192,6 +196,7 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
     c.enabled = env.get("CACHE_ENABLED", "true").lower() in ("1", "true", "yes")
     c.semantic_enabled = env.get("SEMANTIC_CACHE_ENABLED", "true").lower() in ("1", "true", "yes")
     c.redis_url = env.get("REDIS_URL", c.redis_url)
+    c.redis_max_connections = int(env.get("REDIS_MAX_CONNECTIONS", c.redis_max_connections))
     c.prefix = env.get("CACHE_PREFIX", c.prefix)
     c.version = env.get("CACHE_VERSION", c.version)
     c.ttl_s = int(env.get("CACHE_TTL_S", c.ttl_s))
@@ -211,6 +216,8 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         raise ValueError(f"CACHE_VERIFIER_THRESHOLD must be between 0 and 1, not {c.verifier_threshold}")
     if c.embedding_threads < 0 or c.embedding_max_batch < 1:
         raise ValueError("EMBEDDING_THREADS must be 0 or more and EMBEDDING_MAX_BATCH at least 1")
+    if c.redis_max_connections < 1:
+        raise ValueError("REDIS_MAX_CONNECTIONS must be at least 1")
     if c.verifier_timeout_ms < 1 or c.verifier_concurrency < 1:
         raise ValueError("CACHE_VERIFIER_TIMEOUT_MS and CACHE_VERIFIER_CONCURRENCY must be at least 1")
     return s

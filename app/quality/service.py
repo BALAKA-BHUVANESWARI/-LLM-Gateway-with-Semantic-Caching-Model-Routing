@@ -23,6 +23,7 @@ from ..cache.policy import looks_sensitive
 from ..config import Pricing
 from ..routing.profiles import COMPLEXITIES
 from ..routing.stats import StatsRegistry
+from ..workers import share
 from .config import QualityConfig
 from .judge import Judge, JudgeBudget, VerdictCache
 from .stats import BAND_LABELS, similarity_band, wilson_interval
@@ -211,8 +212,9 @@ class QualityService:
         }
 
 
-def build_quality(cfg: QualityConfig, pricing: Pricing, providers: dict, stats: StatsRegistry | None) -> QualityService | None:
-    """The sampler for this configuration, or None when it is switched off. A bad configuration stops startup."""
+def build_quality(cfg: QualityConfig, pricing: Pricing, providers: dict, stats: StatsRegistry | None, workers: int = 1) -> QualityService | None:
+    """The sampler for this configuration, or None when it is switched off. A bad configuration stops startup.
+    Each worker has its own judge budget, so the daily cap is divided between the `workers` (otherwise each could spend all of it)."""
     if not cfg.enabled:
         return None
     if not cfg.judge_model:
@@ -226,7 +228,7 @@ def build_quality(cfg: QualityConfig, pricing: Pricing, providers: dict, stats: 
     if cfg.sample_rate == 0 and cfg.cache_audit_rate == 0:
         log.warning("quality_enabled_but_idle", extra={"fields": {"hint": "sample_rate and cache_audit_rate are both 0"}})
     judge = Judge(provider, cfg.judge_model, pricing, cache=VerdictCache(max_entries=2000),
-                  budget=JudgeBudget(cfg.max_judge_tokens_per_day), max_attempts=2, max_wait_s=15.0, give_up_over_s=20.0,
+                  budget=JudgeBudget(share(cfg.max_judge_tokens_per_day, workers)), max_attempts=2, max_wait_s=15.0, give_up_over_s=20.0,
                   max_chars=cfg.max_chars)
     log.info("quality_enabled", extra={"fields": {"judge_model": cfg.judge_model, "judge_provider": info.provider,
                                                   "sample_rate": cfg.sample_rate, "cache_audit_rate": cfg.cache_audit_rate,

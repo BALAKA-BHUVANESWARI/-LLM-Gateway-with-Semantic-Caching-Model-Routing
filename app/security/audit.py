@@ -6,7 +6,8 @@ reads). Sinks, all fail-open (a broken sink is counted and logged, it never fail
   - an in-process ring buffer   (the query API's source when Redis is off; lost on restart)
   - a JSONL file with a HASH CHAIN  (append-only; each record commits to the one before it, so an edited, removed or
     re-ordered record is detected by `python -m app.security audit-verify`. Truncating the TAIL is only detectable if
-    you keep the head hash that `audit-verify` prints somewhere else.)
+    you keep the head hash that `audit-verify` prints somewhere else.) Several workers of one container append to the same file and
+    the same chain: each append takes a lock on `<path>.lock` and continues from the file's last record, not from its own last one.
   - Redis streams, one per team plus one for all  (survive restarts; the query API reads these)
 """
 from __future__ import annotations
@@ -25,6 +26,7 @@ from pathlib import Path
 
 from .. import metrics
 from .config import AuditConfig
+from .filelock import FileLock
 from .redact import redact, redact_obj
 
 log = logging.getLogger("gateway.audit")
@@ -39,6 +41,7 @@ FLOOD_WINDOW_S = 30.0
 FORBIDDEN_DETAIL = frozenset({"content", "messages", "prompt", "completion", "text", "input", "output", "body", "response", "query"})
 MAX_STR = 200
 MAX_DETAIL_CHARS = 2000
+LOCK_TIMEOUT_S = 2.0        # how long an append waits for another worker's append; then the file is skipped for that event (fail-open, counted)
 
 
 def outcome_for_status(status: int | None) -> str:
@@ -77,18 +80,23 @@ def _digest(event: dict) -> str:
 
 
 class AuditLog:
-    def __init__(self, cfg: AuditConfig, *, redis=None, prefix: str = "llmgw-audit", clock=time.time) -> None:
+    def __init__(self, cfg: AuditConfig, *, redis=None, prefix: str = "llmgw-audit", clock=time.time,
+                 lock_timeout_s: float = LOCK_TIMEOUT_S) -> None:
         self.cfg, self.prefix, self.clock = cfg, prefix, clock
         self.redis = redis if cfg.redis_stream else None
         self.path = Path(cfg.path) if cfg.path else None
+        self._lock_path = self.path.with_name(self.path.name + ".lock") if self.path is not None else None
+        self._lock_timeout_s = lock_timeout_s
         self._lock = threading.Lock()
         self._memory: deque[dict] = deque(maxlen=cfg.memory_events)
         self._pending: set[asyncio.Task] = set()
         self._seq, self._prev = 0, GENESIS
+        self._seen = None                   # the file as this process left it after its last append (see _append_file); None: there was none
         self._recent: dict[tuple, list] = {}
         self._redis_down_until = 0.0
         if self.path is not None and cfg.enabled:
             self._resume_chain()
+            self._seen = _signature(self._stat())
 
     # ---- writing ------------------------------------------------------------------------------------------
     def emit(self, type: str, *, outcome: str = "success", team: str | None = None, key_id: str | None = None,
@@ -141,32 +149,67 @@ class AuditLog:
         return folded
 
     # ---- the hash-chained file ----------------------------------------------------------------------------
-    def _resume_chain(self) -> None:
+    def _head_from_disk(self, broken_event: str) -> tuple[int, str, bool] | None:
+        """(seq, hash, intact) of the last record the files hold: the live file's, else the newest rotated file's; None when there is
+        none. A last line that is not a record (a crash mid-write, or tampering) is not intact: its marker then stands in for the hash,
+        so that `audit-verify` flags this exact boundary instead of the log silently restarting."""
         for candidate in (self.path, self.path.with_name(self.path.name + ".1")):
             last = _last_line(candidate)
             if last is None:
                 continue
             try:
                 rec = json.loads(last)
-                self._seq, self._prev = int(rec["seq"]), str(rec["hash"])
+                return int(rec["seq"]), str(rec["hash"]), True
             except Exception:
-                # A torn last line (crash mid-write) or tampering: continue the chain from a marker so that
-                # `audit-verify` flags this exact boundary instead of the log silently restarting.
-                self._seq, self._prev = 0, hashlib.sha256(b"broken:" + last.encode("utf-8", "replace")).hexdigest()
-                logging.getLogger("gateway").error("audit_chain_broken_at_startup", extra={"fields": {"file": str(candidate)}})
+                logging.getLogger("gateway").error(broken_event, extra={"fields": {"file": str(candidate)}})
+                return 0, hashlib.sha256(b"broken:" + last.encode("utf-8", "replace")).hexdigest(), False
+        return None
+
+    def _resume_chain(self) -> None:
+        head = self._head_from_disk("audit_chain_broken_at_startup")
+        if head is not None:
+            self._seq, self._prev = head[0], head[1]
+
+    def _catch_up(self) -> None:
+        """Continue from what the file holds, not from this process's own last record: with several workers another one has usually
+        appended since. Called with the file lock held, before an append to a file that is not as this process left it.
+
+        One exception keeps an old property: when the file holds FEWER records than this process wrote (the end of the log was cut
+        off while it ran), this process keeps its own head. The next record then does not match the file's last one and
+        `audit-verify` flags the cut. Several workers share one chain, so that only works for records written by this worker."""
+        head = self._head_from_disk("audit_chain_broken")
+        if head is None:
+            return                                              # nothing on disk (a new or wiped file): carry on with our own head
+        seq, hash_, intact = head
+        if intact and seq < self._seq:
+            logging.getLogger("gateway").error("audit_file_shorter_than_written", extra={"fields": {"on_disk": seq, "written": self._seq}})
             return
+        self._seq, self._prev = seq, hash_
+
+    def _stat(self):
+        try:
+            return self.path.stat()
+        except OSError:
+            return None
 
     def _append_file(self, event: dict) -> None:
-        with self._lock:
+        with self._lock:                                                 # the threads of this process ...
             try:
                 self.path.parent.mkdir(parents=True, exist_ok=True)
-                if self.path.exists() and self.path.stat().st_size >= self.cfg.max_file_bytes:
-                    self._rotate()
-                event["seq"], event["prev"] = self._seq + 1, self._prev
-                event["hash"] = _digest(event)
-                with open(self.path, "a", encoding="utf-8", newline="\n") as fh:
-                    fh.write(canonical(event) + "\n")
-                self._seq, self._prev = event["seq"], event["hash"]
+                with FileLock(self._lock_path, self._lock_timeout_s):    # ... and the other processes that append to this file
+                    st = self._stat()
+                    # Reading the file back right after a write costs 25 to 40 ms on Windows: only when someone else has written to it since
+                    # this process did (or it was cut or swapped).
+                    if _signature(st) != self._seen:
+                        self._catch_up()
+                    if st is not None and st.st_size >= self.cfg.max_file_bytes:
+                        self._rotate()
+                    event["seq"], event["prev"] = self._seq + 1, self._prev
+                    event["hash"] = _digest(event)
+                    with open(self.path, "a", encoding="utf-8", newline="\n") as fh:
+                        fh.write(canonical(event) + "\n")
+                    self._seq, self._prev = event["seq"], event["hash"]
+                    self._seen = _signature(self._stat())
             except Exception as exc:
                 event.pop("seq", None), event.pop("prev", None), event.pop("hash", None)
                 metrics.AUDIT_FAILURES.labels("file").inc()
@@ -277,15 +320,27 @@ def type_name(exc: BaseException) -> str:
     return type(exc).__name__
 
 
+def _signature(st) -> tuple | None:
+    """What tells one state of the file from another without reading it: nobody can append to it, cut it or swap it for another file
+    without changing one of these. None: there is no file."""
+    return None if st is None else (st.st_ino, st.st_size, st.st_mtime_ns)
+
+
 def _last_line(path: Path) -> str | None:
+    """The last non-empty line of a file, read from its end: a few KiB (a record is about 0.5), more only when the line is longer."""
     try:
         size = path.stat().st_size
         if size == 0:
             return None
         with open(path, "rb") as fh:
-            fh.seek(max(0, size - 65536))
-            lines = [ln for ln in fh.read().decode("utf-8", "replace").splitlines() if ln.strip()]
-        return lines[-1] if lines else None
+            window = 4096
+            while True:
+                start = max(0, size - window)
+                fh.seek(start)
+                lines = [ln for ln in fh.read(size - start).decode("utf-8", "replace").splitlines() if ln.strip()]
+                if len(lines) >= 2 or start == 0 or window >= 65536:     # two lines: the last one begins inside what was read
+                    return lines[-1] if lines else None
+                window *= 4
     except OSError:
         return None
 

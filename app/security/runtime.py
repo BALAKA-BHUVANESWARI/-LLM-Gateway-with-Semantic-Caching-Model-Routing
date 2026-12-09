@@ -6,14 +6,15 @@ import logging
 from dataclasses import dataclass
 from typing import Mapping
 
-import redis.asyncio as aioredis
-
 from ..config import Settings
+from ..redis_client import connect_redis
+from ..workers import share
 from .audit import AuditLog
 from .auth import AuthService
 from .config import SecurityConfig, load_security
 from .credentials import check_admin_key, read_secret
 from .keys import KeyStore, RedisKeyStore, hash_secret
+from .throttle import AuthThrottle
 
 log = logging.getLogger("gateway.security")
 
@@ -57,7 +58,7 @@ def build_security(settings: Settings, env: Mapping[str, str], *, store: KeyStor
         log.warning("admin_key_ignored", extra={"fields": {"reason": "AUTH_MODE is off, so no key is ever checked"}})
 
     def new_redis():
-        return aioredis.from_url(settings.cache.redis_url, socket_connect_timeout=1, socket_timeout=2)
+        return connect_redis(settings.cache.redis_url, settings.cache.redis_max_connections)
 
     if store is None and required:
         store = RedisKeyStore(new_redis(), f"{settings.cache.prefix}-auth")        # its own prefix: a cache wipe never touches keys
@@ -66,7 +67,10 @@ def build_security(settings: Settings, env: Mapping[str, str], *, store: KeyStor
         audit_redis = new_redis() if (cfg.audit.enabled and cfg.audit.redis_stream) else None
         audit = AuditLog(cfg.audit, redis=audit_redis, prefix=f"{settings.cache.prefix}-audit")
         clients = (audit_redis,) if audit_redis is not None else ()
-    auth = AuthService(cfg.auth, store, admin_key=admin_key, pepper=pepper, trusted=cfg.trusted_networks())
+    # Each worker counts the wrong keys it sees itself, so the limit is divided between them: the container as a whole then allows about
+    # max_failed_attempts per address, not that many per worker (README "Several workers"). One worker: unchanged.
+    throttle = AuthThrottle(share(cfg.auth.max_failed_attempts, settings.workers), cfg.auth.failed_window_s, cfg.auth.lockout_s)
+    auth = AuthService(cfg.auth, store, admin_key=admin_key, pepper=pepper, trusted=cfg.trusted_networks(), throttle=throttle)
 
     if required:
         log.info("auth_required", extra={"fields": {"key_store": type(store).__name__, "admin_key": "configured", "pepper": bool(pepper),

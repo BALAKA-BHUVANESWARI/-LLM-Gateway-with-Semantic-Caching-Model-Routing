@@ -1,8 +1,10 @@
 from dataclasses import asdict
 
 from fastapi import APIRouter, Depends, Header, Request, Response
-from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
+from prometheus_client import CONTENT_TYPE_LATEST
+from starlette.concurrency import run_in_threadpool
 
+from .. import metrics
 from ..errors import GatewayError
 from ..security.deps import authorize, deny, security_of
 from ..security.rbac import Principal, acting_team
@@ -47,11 +49,12 @@ async def list_models(request: Request, principal: Principal = Depends(authorize
 
 @router.get("/metrics")
 async def metrics_endpoint(request: Request):
-    """Public unless METRICS_TOKEN is set (then Bearer <token>; give Prometheus the same token)."""
+    """Public unless METRICS_TOKEN is set (then Bearer <token>; give Prometheus the same token). With several workers this is the sum of
+    all of them, whichever one answers the scrape (metrics.render)."""
     if not security_of(request).metrics_allowed(request.headers.get("authorization")):
         raise GatewayError(401, "invalid_metrics_token", "A metrics token is required", error_type="authentication_error",
                            headers={"WWW-Authenticate": "Bearer"})
-    return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
+    return Response(await run_in_threadpool(metrics.render), media_type=CONTENT_TYPE_LATEST)       # reads files with several workers: not on the event loop
 
 
 @router.get("/health/cache")

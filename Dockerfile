@@ -17,4 +17,5 @@ COPY router ./router
 EXPOSE 8000
 HEALTHCHECK --interval=15s --timeout=3s --retries=3 \
   CMD python -c "import urllib.request;urllib.request.urlopen('http://localhost:8000/health')"
-CMD ["uvicorn", "app.main:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000"]
+# app.serve is uvicorn plus what several workers need; WEB_CONCURRENCY sets how many (default 1, README "Several workers").
+CMD ["python", "-m", "app.serve", "--host", "0.0.0.0", "--port", "8000"]
