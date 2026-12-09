@@ -1,10 +1,10 @@
 # Intelligent LLM Gateway
 
-OpenAI-compatible gateway in front of multiple LLM providers, built in seven phases.
-The full README (architecture, results, interview notes) is written in Phase 7.
+OpenAI-compatible gateway in front of multiple LLM providers: semantic caching, model routing, retries and fallback, per-team limits and budgets, security, monitoring, and an evaluation framework that measures what the cache and the router save and what they get wrong.
 
 **Status: Phases 1-6 and 8-11 complete** — proxy, providers, caching, routing, evaluation, reliability/limits, monitoring,
-streaming + tool calling, the scored routing engine, and security/multi-tenancy (API keys, roles, audit log, abuse limits). and advanced evaluation (an LLM judge, human-review tooling, routing-quality and cache-precision measurement, regression checks).
+streaming + tool calling, the scored routing engine, security/multi-tenancy (API keys, roles, audit log, abuse limits), and advanced evaluation (an LLM judge, human-review tooling, routing-quality and cache-precision measurement, regression checks).
+Phase 7 (the architecture write-up) is not written yet, so the phase numbers jump from 6 to 8.
 **No human labels exist yet**, so the judge is unvalidated: read [Advanced evaluation](#advanced-evaluation-phase-11) before trusting a judged number.
 **Security is OFF by default** (so local demos need no key): read [Security and multi-tenancy](#security-and-multi-tenancy-phase-10) before putting the gateway on any port other people can reach.
 
@@ -860,7 +860,7 @@ on the author's machine: it says nothing about the gateway.
 The workload hash recorded in the manifest and the baseline is taken over LF line endings. The file used to be written with the platform's line endings, so a Windows build and a Linux build of the same workload had different hashes and the regression job could never have matched the baseline on a Linux runner. This was found by running the job's steps in a container before the first push; `tests/unit/test_ci_config.py` now pins it.
 
 **Verified:** the workflow file is checked by `tests/unit/test_ci_config.py` (both jobs, triggers, read-only permissions, no secret, only versioned `actions/*` steps, the same Redis image and Python version as the project, CPU torch installed before the other requirements). The commands of the *tests* job ran in a clean `python:3.12-slim` container next to the project's Redis Stack (739 passed and 2 skipped, namely the test that needs the real MiniLM model and the check of a locally built workload; torch absent). The steps of the *regression* job ran in a Linux container from the project's image on a copy of the tracked files plus the new ones, without `.env` or local configuration, offline and with the datasets and the model taken from local caches (so the download step was not exercised): the workload was rebuilt from the pinned revisions with the same hash, and the replay matched the committed baseline on all 13 metrics (+0.0%).
-**Not verified:** the workflow has never run on GitHub itself. Its first run can still find a problem that a container does not show (the hosted runner, the download of the model and datasets, the action versions, the Redis service container), so read that first run as part of the test. The regression job also assumes the replay is bit-for-bit stable across CPUs; a hit decided at exactly the threshold could flip on different hardware, and the replayed report (the build artifact) is then the place to look.
+**On GitHub:** by 2026-12-09 the workflow had run five times, each on a push to `main` (from `0110f57` to `a8d33a6`), and every run passed (both jobs, about four minutes each), so the things the container runs could not show (the hosted runner, the download of the model and datasets, the action versions, the Redis service container) worked. **Not verified:** the regression job assumes the replay is bit-for-bit stable across CPUs; a hit decided at exactly the threshold could flip on different hardware, and the replayed report (the build artifact) is then the place to look.
 
 ## Current limitations
 
